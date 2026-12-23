@@ -60,7 +60,7 @@ button.sub{font-weight:600;font-size:13px;padding:12px;margin-top:6px;color:#d8d
   color:var(--or);font-variant-numeric:tabular-nums;text-shadow:0 0 30px rgba(255,122,26,.35)}
 label{display:flex;justify-content:space-between;align-items:center;gap:10px;margin:14px 0 6px;font-size:14px;color:#dcdcdc}
 label span{font-family:var(--disp);font-size:18px;font-weight:600;color:var(--or);font-variant-numeric:tabular-nums;letter-spacing:.03em}
-input[type=number],select{font:inherit;font-size:15px;padding:8px 10px;border-radius:10px;border:1px solid var(--line);
+input[type=text],input[type=number],select{font:inherit;font-size:15px;padding:8px 10px;border-radius:10px;border:1px solid var(--line);
   background:#0c0c0c;color:var(--fg);outline:none}
 input[type=number]{width:92px;text-align:right;font-family:var(--disp);font-size:18px;font-weight:600}
 input[type=number]:focus,select:focus{border-color:var(--or);box-shadow:0 0 0 3px var(--or-dim)}
@@ -109,6 +109,37 @@ details.fold:not([open])>summary h2{color:#cfcfcf}
 .tgrid{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
 .tgrid button{display:flex;flex-direction:column;align-items:center;gap:4px;padding:10px 4px;font-size:13px;font-weight:600;color:#d8d8d8}
 .tgrid button i{font-style:normal;font-size:16px;line-height:1;color:var(--or)}
+
+/* スマホ連携：チェック行 */
+.link{margin-top:6px}
+.chev{display:block;width:56px;height:26px;margin:4px auto 0;padding:0;border:0;background:transparent;position:relative}
+.chev::after{content:"";position:absolute;left:50%;top:50%;width:9px;height:9px;border-right:2px solid var(--or);border-bottom:2px solid var(--or);
+  transform:translate(-50%,-75%) rotate(45deg);transition:transform .2s}
+.chev[aria-expanded=true]::after{transform:translate(-50%,-25%) rotate(-135deg)}
+.linkrow{display:grid;grid-template-columns:repeat(5,1fr);gap:8px;margin-top:4px}
+.linkrow[hidden]{display:none}
+.lk{position:relative;margin:0;display:block}
+.lk input{position:absolute;opacity:0;pointer-events:none}
+.lk span{display:flex;align-items:center;justify-content:center;height:46px;border-radius:12px;border:1px solid var(--line);
+  background:var(--card2);font-family:var(--disp);font-size:22px;font-weight:700;color:#9a9a9a;transition:all .15s;cursor:pointer}
+.lk input:checked + span{background:var(--or);border-color:transparent;color:#111;box-shadow:0 4px 14px -4px rgba(255,122,26,.6)}
+.lk input:disabled + span{opacity:.3;cursor:default}
+#linkInfo{font-size:12px;text-align:center;color:var(--muted);min-height:16px;margin-top:2px}
+#linkInfo .ok{color:var(--or)} #linkInfo .ng{color:var(--danger)}
+/* スマホ連携：設定 */
+.phone{border:1px solid var(--line);border-radius:14px;padding:12px;margin-top:12px;background:#0f0f0f}
+.ph-head{display:flex;align-items:center;gap:10px}
+.ph-no{font-family:var(--disp);font-size:22px;font-weight:800;color:var(--or);width:18px;text-align:center}
+.ph-head input{flex:1;min-width:0}
+.ph-grid{display:grid;grid-template-columns:1fr 84px;gap:8px;margin-top:8px}
+.ph-grid input{width:100%;min-width:0}
+.ph-grid .full{grid-column:1 / -1}
+.ph-cap{font-size:11px;color:var(--muted);margin:0 0 3px 2px;display:block}
+.ph-foot{display:flex;align-items:center;gap:10px;margin-top:10px}
+.ph-foot button{width:auto;flex:none;padding:9px 14px;font-size:13px;font-weight:600}
+.ph-url{flex:1;min-width:0;font-size:11px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ph-res{font-size:12px;font-weight:700}
+.ph-res.ok{color:var(--or)} .ph-res.ng{color:var(--danger)}
 </style>
 </head>
 <body>
@@ -119,9 +150,14 @@ details.fold:not([open])>summary h2{color:#cfcfcf}
   <div class="display">
     <div id="phase">Ready</div>
     <div id="count"></div>
+    <div id="linkInfo"></div>
   </div>
   <button id="go" disabled>START</button>
   <button id="stop" disabled>中止</button>
+  <div class="link">
+    <button id="linkToggle" class="chev" aria-label="スマホ連携の表示切替" aria-expanded="true"></button>
+    <div id="linkRow" class="linkrow"></div>
+  </div>
   <div class="tests">
     <span class="tests-cap">Test</span>
     <div class="tgrid">
@@ -232,6 +268,14 @@ details.fold:not([open])>summary h2{color:#cfcfcf}
   </div>
 </details>
 
+<details class="card fold" data-key="link">
+  <summary><h2>スマホ連携</h2></summary>
+  <div class="body">
+  <div class="hint">「Take your marks」と同時に、チェックしたスマホへ <b>http://IP:ポート/識別コード</b> を送信します（MacroDroidのHTTPサーバートリガー向け）。各スマホで一度「送信テスト」を押し、ブラウザの「ローカルネットワークへの接続」を許可しておいてください。</div>
+  <div id="phones"></div>
+  </div>
+</details>
+
 <div id="flash"></div>
 
 <script>
@@ -241,6 +285,8 @@ const S = {vol:80, volWhistle:100, volVoice:100, volBeep:100, timer:10, whistle:
 try{ Object.assign(S, JSON.parse(localStorage.getItem(KEY) || localStorage.getItem('startSignal') || '{}')); }catch(e){}
 const save = () => { try{ localStorage.setItem(KEY, JSON.stringify(S)); }catch(e){} };
 const BEEP_DEFAULT = {horn:880, whistle:2900, bright:2000};
+// スマホ連携（最大5台）
+S.phones = Array.from({length:5}, (_, i) => Object.assign({name:'', ip:'', port:8080, code:''}, (S.phones || [])[i] || {}));
 if(!S.beepType) S.beepType = 'bright';
 S.beepFreq = Object.assign({}, BEEP_DEFAULT, S.beepFreq || {});
 
@@ -585,6 +631,8 @@ async function go(){
   $('go').disabled = true; $('stop').disabled = false;
   await ctx.resume(); await requestWake();
   const out = newBus();
+  const targets = takeLinkTargets(); // 押した時点のチェックを確定し、チェックはクリア
+  $('linkInfo').textContent = '';
   try{
     // 1. セルフタイマー
     if(S.timer > 0){
@@ -599,7 +647,8 @@ async function go(){
       setPhase('台へ');
       await waitA(rand(S.climbMin, S.climbMax) * 1000);
     }
-    // 4. Take your marks
+    // 4. Take your marks（同時に連携スマホへ送信。通信は待たないので音のタイミングに影響しない）
+    if(targets.length) sendLinks(targets);
     if(S.voice){
       setPhase('Take your marks');
       await sayMarks(out);
@@ -635,6 +684,82 @@ $('tVoice').onclick = async () => {
 $('recBtn').onclick = () => { if(mediaRec && mediaRec.state === 'recording') stopRec(); else startRec(); };
 $('recDel').onclick = () => { recData = null; try{ localStorage.removeItem(REC_KEY); }catch(e){} showRec(); };
 loadRec();
+
+// ===== スマホ連携 =====
+const esc = t => String(t).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const linkUrl = p => {
+  const ip = (p.ip || '').trim(); if(!ip) return '';
+  const code = (p.code || '').trim().replace(/^\/+/, '');
+  return 'http://' + ip + ':' + (p.port || 8080) + '/' + code;
+};
+function sendLink(i){
+  const url = linkUrl(S.phones[i]);
+  if(!url) return Promise.reject(new Error('IP未設定'));
+  const ac = new AbortController(), t = setTimeout(() => ac.abort(), 3000);
+  // targetAddressSpace:'local' … https のページから LAN 内の http へ送るための指定（Chrome系）
+  const host = (S.phones[i].ip || '').trim();
+  const space = /^(127\.|localhost$|\[?::1)/.test(host) ? 'loopback' : 'local';
+  const opt = {mode:'no-cors', cache:'no-store', signal:ac.signal};
+  return fetch(url, Object.assign({targetAddressSpace:space}, opt))
+    .catch(e => { if(ac.signal.aborted) throw e; return fetch(url, opt); }) // 指定が合わない環境では指定なしで再送
+    .finally(() => clearTimeout(t));
+}
+function sendLinks(idx){
+  const parts = idx.map(i => ({i, st:'…'}));
+  const show = () => $('linkInfo').innerHTML = '連携 ' + parts.map(p =>
+    `<span class="${p.st === '✓' ? 'ok' : p.st === '✗' ? 'ng' : ''}">${p.i + 1}${p.st}</span>`).join('　');
+  show();
+  parts.forEach(p => sendLink(p.i).then(() => { p.st = '✓'; show(); }, () => { p.st = '✗'; show(); }));
+}
+function takeLinkTargets(){
+  const boxes = [...document.querySelectorAll('.lk input')];
+  const idx = boxes.filter(b => b.checked && !b.disabled).map(b => +b.dataset.i);
+  boxes.forEach(b => b.checked = false);
+  return idx;
+}
+function renderLinkRow(){
+  $('linkRow').innerHTML = S.phones.map((p, i) => {
+    const off = !linkUrl(p);
+    return `<label class="lk" title="${esc(p.name || ('スマホ' + (i + 1)))}"><input type="checkbox" data-i="${i}"${off ? ' disabled' : ''}><span>${i + 1}</span></label>`;
+  }).join('');
+}
+function renderPhones(){
+  $('phones').innerHTML = S.phones.map((p, i) => `
+    <div class="phone" data-i="${i}">
+      <div class="ph-head"><span class="ph-no">${i + 1}</span>
+        <input type="text" data-f="name" placeholder="名称（例：プールサイド）" value="${esc(p.name)}"></div>
+      <div class="ph-grid">
+        <div><span class="ph-cap">IPアドレス</span><input type="text" data-f="ip" inputmode="decimal" placeholder="192.168.0.10" value="${esc(p.ip)}"></div>
+        <div><span class="ph-cap">ポート</span><input type="number" data-f="port" inputmode="numeric" value="${esc(p.port)}"></div>
+        <div class="full"><span class="ph-cap">識別コード</span><input type="text" data-f="code" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="start" value="${esc(p.code)}"></div>
+      </div>
+      <div class="ph-foot"><button data-test>送信テスト</button><span class="ph-url"></span><span class="ph-res"></span></div>
+    </div>`).join('');
+  document.querySelectorAll('.phone').forEach(el => {
+    const i = +el.dataset.i, urlEl = el.querySelector('.ph-url'), res = el.querySelector('.ph-res');
+    const showUrl = () => urlEl.textContent = linkUrl(S.phones[i]) || 'IP未設定';
+    showUrl();
+    el.querySelectorAll('input').forEach(inp => inp.addEventListener('input', () => {
+      const f = inp.dataset.f;
+      S.phones[i][f] = f === 'port' ? (+inp.value || 8080) : inp.value.trim();
+      showUrl(); renderLinkRow(); save();
+    }));
+    el.querySelector('[data-test]').onclick = () => {
+      res.className = 'ph-res'; res.textContent = '送信中…';
+      sendLink(i).then(() => { res.className = 'ph-res ok'; res.textContent = '送信OK'; },
+                       e => { res.className = 'ph-res ng'; res.textContent = '失敗'; });
+    };
+  });
+}
+renderPhones(); renderLinkRow();
+// チェック行の表示／非表示（▽ボタンのみ）
+(() => {
+  const K = 'takeYourMarks.linkRow';
+  let open = true; try{ open = localStorage.getItem(K) !== '0'; }catch(e){}
+  const apply = () => { $('linkRow').hidden = !open; $('linkToggle').setAttribute('aria-expanded', open); };
+  apply();
+  $('linkToggle').onclick = () => { open = !open; apply(); try{ localStorage.setItem(K, open ? '1' : '0'); }catch(e){} };
+})();
 
 // カメラ欄のバッジ（閉じていても状態がわかる）
 function setBadge(st){
