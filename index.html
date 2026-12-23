@@ -117,14 +117,14 @@ details.fold:not([open])>summary h2{color:#cfcfcf}
   transform:translate(-50%,-75%) rotate(45deg);transition:transform .2s}
 .chev[aria-expanded=true]::after{transform:translate(-50%,-25%) rotate(-135deg)}
 .linkrow{display:grid;grid-template-columns:repeat(5,1fr);gap:8px;margin-top:4px}
-.linkrow[hidden]{display:none}
+#linkRow[hidden]{display:none}
 .lk{position:relative;margin:0;display:block}
 .lk input{position:absolute;opacity:0;pointer-events:none}
 .lk span{display:flex;align-items:center;justify-content:center;height:46px;border-radius:12px;border:1px solid var(--line);
   background:var(--card2);font-family:var(--disp);font-size:22px;font-weight:700;color:#9a9a9a;transition:all .15s;cursor:pointer}
 .lk input:checked + span{background:var(--or);border-color:transparent;color:#111;box-shadow:0 4px 14px -4px rgba(255,122,26,.6)}
 .lk input:disabled + span{opacity:.3;cursor:default}
-#linkInfo{font-size:12px;text-align:center;color:var(--muted);min-height:16px;margin-top:2px}
+#linkInfo{font-size:12px;text-align:center;color:var(--muted);min-height:16px;margin-top:6px}
 #linkInfo .ok{color:var(--or)} #linkInfo .ng{color:var(--danger)}
 /* スマホ連携：設定 */
 .phone{border:1px solid var(--line);border-radius:14px;padding:12px;margin-top:12px;background:#0f0f0f}
@@ -150,13 +150,15 @@ details.fold:not([open])>summary h2{color:#cfcfcf}
   <div class="display">
     <div id="phase">Ready</div>
     <div id="count"></div>
-    <div id="linkInfo"></div>
   </div>
   <button id="go" disabled>START</button>
   <button id="stop" disabled>中止</button>
   <div class="link">
     <button id="linkToggle" class="chev" aria-label="スマホ連携の表示切替" aria-expanded="true"></button>
-    <div id="linkRow" class="linkrow"></div>
+    <div id="linkRow">
+      <div id="linkChips" class="linkrow"></div>
+      <div id="linkInfo"></div>
+    </div>
   </div>
   <div class="tests">
     <span class="tests-cap">Test</span>
@@ -298,6 +300,7 @@ function bindSettings(){
     el.inputMode = 'decimal';
     // タップしたら空欄にして入力しやすく。何も入力せずに離れたら元の値に戻す
     el.onfocus = () => { el.dataset.prev = el.value; el.value = ''; };
+    el.oninput = () => { if(el.value !== '' && !isNaN(+el.value)){ S[k] = +el.value; save(); } };
     el.onblur = () => {
       if(el.value === '' || isNaN(+el.value)) el.value = el.dataset.prev;
       S[k] = +el.value; save();
@@ -632,6 +635,7 @@ async function go(){
   await ctx.resume(); await requestWake();
   const out = newBus();
   const targets = takeLinkTargets(); // 押した時点のチェックを確定し、チェックはクリア
+  setLinkOpen(false);               // 周りに見られないよう、チェック行はすぐ隠す
   $('linkInfo').textContent = '';
   try{
     // 1. セルフタイマー
@@ -718,7 +722,7 @@ function takeLinkTargets(){
   return idx;
 }
 function renderLinkRow(){
-  $('linkRow').innerHTML = S.phones.map((p, i) => {
+  $('linkChips').innerHTML = S.phones.map((p, i) => {
     const off = !linkUrl(p);
     return `<label class="lk" title="${esc(p.name || ('スマホ' + (i + 1)))}"><input type="checkbox" data-i="${i}"${off ? ' disabled' : ''}><span>${i + 1}</span></label>`;
   }).join('');
@@ -753,13 +757,16 @@ function renderPhones(){
 }
 renderPhones(); renderLinkRow();
 // チェック行の表示／非表示（▽ボタンのみ）
-(() => {
-  const K = 'takeYourMarks.linkRow';
-  let open = true; try{ open = localStorage.getItem(K) !== '0'; }catch(e){}
-  const apply = () => { $('linkRow').hidden = !open; $('linkToggle').setAttribute('aria-expanded', open); };
-  apply();
-  $('linkToggle').onclick = () => { open = !open; apply(); try{ localStorage.setItem(K, open ? '1' : '0'); }catch(e){} };
-})();
+// 結果（1✓ 3✗）もこの行の中に出るので、▽で開いたときだけ見える
+const LINK_ROW_KEY = 'takeYourMarks.linkRow';
+let linkOpen = true; try{ linkOpen = localStorage.getItem(LINK_ROW_KEY) !== '0'; }catch(e){}
+function setLinkOpen(v){
+  linkOpen = v;
+  $('linkRow').hidden = !v; $('linkToggle').setAttribute('aria-expanded', v);
+  try{ localStorage.setItem(LINK_ROW_KEY, v ? '1' : '0'); }catch(e){}
+}
+setLinkOpen(linkOpen);
+$('linkToggle').onclick = () => setLinkOpen(!linkOpen);
 
 // カメラ欄のバッジ（閉じていても状態がわかる）
 function setBadge(st){
@@ -779,6 +786,8 @@ document.querySelectorAll('details.fold[data-key]').forEach(d => {
   });
 });
 document.addEventListener('visibilitychange', () => { if(document.visibilityState === 'visible' && wakeLock) requestWake(); });
+// 設定・録音・スマホ連携の保存データを、空き容量不足などで消されないよう依頼
+try{ if(navigator.storage && navigator.storage.persist) navigator.storage.persist(); }catch(e){}
 // オフラインでも使えるよう Service Worker を登録
 if('serviceWorker' in navigator){
   window.addEventListener('load', () => { navigator.serviceWorker.register('sw.js').catch(()=>{}); });

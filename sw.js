@@ -1,6 +1,6 @@
 // Take Your Marks — Service Worker
 // 更新したら VERSION を上げる（古いキャッシュが消えて新しい版に切り替わる）
-const VERSION = 'tym-v2';
+const VERSION = 'tym-v3';
 const SHELL = [
   './',
   './index.html',
