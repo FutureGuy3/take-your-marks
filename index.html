@@ -119,14 +119,17 @@ details.fold:not([open])>summary h2{color:#cfcfcf}
 .chev::after{content:"";position:absolute;left:50%;top:50%;width:9px;height:9px;border-right:2px solid var(--or);border-bottom:2px solid var(--or);
   transform:translate(-50%,-75%) rotate(45deg);transition:transform .2s}
 .chev[aria-expanded=true]::after{transform:translate(-50%,-25%) rotate(-135deg)}
-.linkrow{display:grid;grid-template-columns:repeat(5,1fr);gap:8px;margin-top:4px}
+.linkrow{display:grid;grid-template-columns:repeat(7,1fr);gap:6px;margin-top:4px}
+.lk-empty{display:block;height:44px}
 #linkRow[hidden]{display:none}
 .lk{position:relative;margin:0;display:block}
 .lk input{position:absolute;opacity:0;pointer-events:none}
-.lk span{display:flex;align-items:center;justify-content:center;height:46px;border-radius:12px;border:1px solid var(--line);
-  background:var(--card2);font-family:var(--disp);font-size:22px;font-weight:700;color:#9a9a9a;transition:all .15s;cursor:pointer}
+.lk span{display:flex;align-items:center;justify-content:center;height:44px;border-radius:11px;border:1px solid var(--line);
+  background:var(--card2);font-family:var(--disp);font-size:20px;font-weight:700;color:#9a9a9a;transition:all .15s;cursor:pointer}
 .lk input:checked + span{background:var(--or);border-color:transparent;color:#111;box-shadow:0 4px 14px -4px rgba(255,122,26,.6)}
 .lk input:disabled + span{opacity:.3;cursor:default}
+.lk.off span{opacity:.3;filter:grayscale(1)}
+.lk.off input:checked + span{opacity:.55}
 #linkInfo{font-size:12px;text-align:center;color:var(--muted);min-height:16px;margin-top:6px}
 #linkInfo .ok{color:var(--or)} #linkInfo .ng{color:var(--danger)}
 /* スマホ連携：設定 */
@@ -143,10 +146,17 @@ details.fold:not([open])>summary h2{color:#cfcfcf}
 .ph-url{flex:1;min-width:0;font-size:11px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ph-res{font-size:12px;font-weight:700}
 .ph-res.ok{color:var(--or)} .ph-res.ng{color:var(--danger)}
+.ph-st{flex:none;font-size:11px;font-weight:700;color:var(--muted)}
+.ph-st.ok{color:var(--or)} .ph-st.ng{color:#777}
+.ph-grid select{width:100%;max-width:none}
+.ph-grid [hidden]{display:none}
+.ph-dev{font-size:14px;padding:8px 2px;color:#dcdcdc;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sub-h{font-family:var(--disp);font-size:14px;font-weight:700;letter-spacing:.12em;color:var(--or);margin:22px 0 4px}
+code{font-size:11px;color:#ddd}
 </style>
 </head>
 <body>
-<header><h1>Take Your <b>Marks</b></h1><div class="hdr-r"><span id="appVer">v1.3.0</span><small>Start System</small></div></header>
+<header><h1>Take Your <b>Marks</b></h1><div class="hdr-r"><span id="appVer">v1.4.0</span><small>Start System</small></div></header>
 
 
 <div class="card">
@@ -278,8 +288,14 @@ details.fold:not([open])>summary h2{color:#cfcfcf}
   <div class="body">
   <label>外部連携を使う <input type="checkbox" id="linkEnabled"></label>
   <div id="linkCfg">
-  <div class="hint">「Take your marks」と同時に、チェックしたスマホへ <b>http://IP:ポート/識別コード</b> を送信します（MacroDroidのHTTPサーバートリガー向け）。各スマホで一度「送信テスト」を押し、ブラウザの「ローカルネットワークへの接続」を許可しておいてください。</div>
+  <div class="hint">「Take your marks」と同時に、チェックしたスマホへ <b>http://IP:ポート/識別コード</b> を送信します（MacroDroidのHTTPサーバートリガー向け）。各スマホで一度「送信テスト」を押し、ブラウザの「ローカルネットワークへの接続」を許可しておいてください。<br>
+  モード：<b>単発</b>＝開始コードだけ送る／<b>単発＋秒数</b>＝<code>?sec=秒数</code> を付けて送る（号令までの時間を自動で上乗せ）／<b>開始＋停止</b>＝号令から指定秒後に停止コードを送る</div>
+  <label>接続確認用の識別コード <input type="text" id="pingCode" autocapitalize="off" autocorrect="off" spellcheck="false" style="width:120px"></label>
+  <div class="hint">5秒ごとにこのコードへ送り、返事があれば「接続中」とします。MacroDroidに何もしないマクロを作り、「Send Response」をオンにしてください。</div>
   <div id="phones"></div>
+  <h3 class="sub-h">OSMO Action（Bluetooth）</h3>
+  <div class="hint">「カメラを登録」で一覧から選びます。アプリを開くたびに、START下のA・Bを一度タップして接続してください。その後は電源を切っても、入れ直せば自動で再接続します。Chromeで使ってください。</div>
+  <div id="cams"></div>
   </div>
   </div>
 </details>
@@ -295,7 +311,11 @@ const save = () => { try{ localStorage.setItem(KEY, JSON.stringify(S)); }catch(e
 const BEEP_DEFAULT = {horn:880, whistle:2900, bright:2000};
 // スマホ連携（最大5台）
 if(S.linkEnabled === undefined) S.linkEnabled = true;
-S.phones = Array.from({length:5}, (_, i) => Object.assign({name:'', ip:'', port:8080, code:''}, (S.phones || [])[i] || {}));
+S.phones = Array.from({length:5}, (_, i) => Object.assign({name:'', ip:'', port:8080, code:'', mode:'once', sec:20, stopCode:''}, (S.phones || [])[i] || {}));
+if(!S.pingCode) S.pingCode = 'ping';
+// OSMO（BLE）2台
+S.cams = Object.assign({}, S.cams || {});
+['A','B'].forEach(k => S.cams[k] = Object.assign({name:'', devName:'', devId:'', sec:20}, S.cams[k] || {}));
 if(!S.beepType) S.beepType = 'bright';
 S.beepFreq = Object.assign({}, BEEP_DEFAULT, S.beepFreq || {});
 
@@ -641,6 +661,7 @@ async function go(){
   $('go').disabled = true; $('stop').disabled = false;
   await ctx.resume(); await requestWake();
   const out = newBus();
+  runStopsNow();                     // 前の回の停止がまだなら先に止める（録画の重なり防止）
   const targets = takeLinkTargets(); // 押した時点のチェックを確定し、チェックはクリア
   setLinkOpen(false);               // 周りに見られないよう、チェック行はすぐ隠す
   $('linkInfo').textContent = '';
@@ -658,19 +679,22 @@ async function go(){
       setPhase('台へ');
       await waitA(rand(S.climbMin, S.climbMax) * 1000);
     }
-    // 4. Take your marks（同時に連携スマホへ送信。通信は待たないので音のタイミングに影響しない）
-    if(targets.length) sendLinks(targets);
+    // 4. Take your marks（同時に連携先へ録画開始を送信。通信は待たないので音のタイミングに影響しない）
+    const holdSec = rand(S.holdMin, S.holdMax);
+    const voiceSec = !S.voice ? 0 : (S.voiceSrc === 'rec' && recData) ? recData.length / recSR : 1.6 / (S.rate || 1);
+    if(targets.phones.length || targets.cams.length) sendStarts(targets, voiceSec + holdSec);
     if(S.voice){
       setPhase('Take your marks');
       await sayMarks(out);
     }
     // 5. ホールド（ランダム）→ スタート音＋フラッシュ
     setPhase('…');
-    await waitA(rand(S.holdMin, S.holdMax) * 1000);
+    await waitA(holdSec * 1000);
     fire({}, out);
+    armStopsAtBeep();                  // 号令から◯秒後に停止
     setPhase('GO');
   }catch(e){
-    if(e === ABORT){ killBus(); speechSynthesis.cancel(); setPhase('中止'); }
+    if(e === ABORT){ killBus(); speechSynthesis.cancel(); runStopsNow(); setPhase('中止'); }
     else throw e;
   }finally{
     busy = false; $('go').disabled = false; $('stop').disabled = true;
@@ -696,76 +720,336 @@ $('recBtn').onclick = () => { if(mediaRec && mediaRec.state === 'recording') sto
 $('recDel').onclick = () => { recData = null; try{ localStorage.removeItem(REC_KEY); }catch(e){} showRec(); };
 loadRec();
 
-// ===== スマホ連携 =====
+// ===== 外部連携（スマホ1〜5 ＋ OSMO A/B） =====
 const esc = t => String(t).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-const linkUrl = p => {
-  const ip = (p.ip || '').trim(); if(!ip) return '';
-  const code = (p.code || '').trim().replace(/^\/+/, '');
-  return 'http://' + ip + ':' + (p.port || 8080) + '/' + code;
-};
-function sendLink(i){
-  const url = linkUrl(S.phones[i]);
-  if(!url) return Promise.reject(new Error('IP未設定'));
-  const ac = new AbortController(), t = setTimeout(() => ac.abort(), 3000);
-  // targetAddressSpace:'local' … https のページから LAN 内の http へ送るための指定（Chrome系）
-  const host = (S.phones[i].ip || '').trim();
+const CAM_KEYS = ['A','B'];
+const PH_MODES = {once:'単発', sec:'単発＋秒数', startstop:'開始＋停止'};
+
+// --- HTTP（MacroDroid） ---
+const hostOf = p => (p.ip || '').trim();
+function codeUrl(p, code, query){
+  const host = hostOf(p); if(!host) return '';
+  let c = (code || '').trim().replace(/^\/+/, '');
+  if(query) c += (c.includes('?') ? '&' : '?') + query;
+  return 'http://' + host + ':' + (p.port || 8080) + '/' + c;
+}
+const linkUrl = p => codeUrl(p, p.code);
+function httpGet(url, host, timeoutMs = 3000){
+  if(!url) return Promise.reject(new Error('未設定'));
+  const ac = new AbortController(), t = setTimeout(() => ac.abort(), timeoutMs);
+  // targetAddressSpace … https のページから LAN／Tailscale 内の http へ送るための指定（Chrome系）
   const space = /^(127\.|localhost$|\[?::1)/.test(host) ? 'loopback' : 'local';
   const opt = {mode:'no-cors', cache:'no-store', signal:ac.signal};
   return fetch(url, Object.assign({targetAddressSpace:space}, opt))
     .catch(e => { if(ac.signal.aborted) throw e; return fetch(url, opt); }) // 指定が合わない環境では指定なしで再送
     .finally(() => clearTimeout(t));
 }
-function sendLinks(idx){
-  const parts = idx.map(i => ({i, st:'…'}));
-  const show = () => $('linkInfo').innerHTML = '連携 ' + parts.map(p =>
-    `<span class="${p.st === '✓' ? 'ok' : p.st === '✗' ? 'ng' : ''}">${p.i + 1}${p.st}</span>`).join('　');
-  show();
-  parts.forEach(p => sendLink(p.i).then(() => { p.st = '✓'; show(); }, () => { p.st = '✗'; show(); }));
+const phoneGet = (i, url) => httpGet(url, hostOf(S.phones[i]));
+
+// --- 接続確認（5秒ごとに ping 用の識別コードへ GET。何かしら返事があれば接続中） ---
+const phoneOnline = [null, null, null, null, null];
+let pingTimer = null;
+async function pingAll(){
+  if(!S.linkEnabled) return;
+  await Promise.all(S.phones.map((p, i) => {
+    if(!hostOf(p)){ phoneOnline[i] = null; return; }
+    return httpGet(codeUrl(p, S.pingCode || 'ping'), hostOf(p), 3000)
+      .then(() => { phoneOnline[i] = true; }, () => { phoneOnline[i] = false; });
+  }));
+  updateChipStates(); updatePhoneStatus();
 }
-function takeLinkTargets(){
-  if(!S.linkEnabled) return [];
-  const boxes = [...document.querySelectorAll('.lk input')];
-  const idx = boxes.filter(b => b.checked && !b.disabled).map(b => +b.dataset.i);
-  boxes.forEach(b => b.checked = false);
-  return idx;
+function startPing(){ clearInterval(pingTimer); pingTimer = null; if(S.linkEnabled){ pingAll(); pingTimer = setInterval(pingAll, 5000); } }
+
+// --- OSMO（Web Bluetooth） ---
+const OSMO_SVC = '0000fff0-0000-1000-8000-00805f9b34fb';
+const OSMO_WRITE = '0000fff5-0000-1000-8000-00805f9b34fb';
+const CAM = {};
+CAM_KEYS.forEach(k => {
+  const saved = parseInt((() => { try{ return localStorage.getItem('takeYourMarks.seq' + k); }catch(e){ return ''; } })() || '', 10);
+  CAM[k] = {device:null, writeCh:null, connected:false, connecting:false, retry:null, msg:'',
+            seq: (saved >= 1 && saved <= 0xffff) ? saved : Math.floor(Math.random() * 0x7fff) + 1};
+});
+function crc8(b, n, init = 0x77){ let c = init; for(let i = 0; i < n; i++){ c ^= b[i]; for(let j = 0; j < 8; j++) c = (c & 1) ? ((c >>> 1) ^ 0x8c) : (c >>> 1); } return c & 0xff; }
+function crc16(b, n, init = 0x3692){ let c = init; for(let i = 0; i < n; i++){ c ^= b[i]; for(let j = 0; j < 8; j++) c = (c & 1) ? ((c >>> 1) ^ 0x8408) : (c >>> 1); } return c & 0xffff; }
+function recordFrame(k, on){
+  const cam = CAM[k], seq = cam.seq;
+  cam.seq = (cam.seq + 1) & 0xffff || 1;
+  try{ localStorage.setItem('takeYourMarks.seq' + k, String(cam.seq)); }catch(e){}
+  const f = new Uint8Array(14);
+  f[0] = 0x55; f[1] = 14; f[2] = 0x04; f[3] = crc8(f, 3);
+  f[4] = 0x02; f[5] = 0x01; f[6] = seq & 0xff; f[7] = seq >>> 8;
+  f[8] = 0x40; f[9] = 0x02; f[10] = 0x02; f[11] = on ? 0x01 : 0x00;
+  const c = crc16(f, 12); f[12] = c & 0xff; f[13] = c >>> 8;
+  return f;
+}
+async function camSend(k, on){
+  const ch = CAM[k].writeCh;
+  if(!CAM[k].connected || !ch) throw new Error('未接続');
+  const f = recordFrame(k, on);
+  if(ch.properties.writeWithoutResponse && ch.writeValueWithoutResponse) await ch.writeValueWithoutResponse(f);
+  else if(ch.writeValueWithResponse) await ch.writeValueWithResponse(f);
+  else await ch.writeValue(f);
+}
+const withTimeout = (p, ms) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), ms))]);
+function camScheduleRetry(k){
+  const cam = CAM[k];
+  clearTimeout(cam.retry); cam.retry = null;
+  if(!S.linkEnabled || !cam.device || cam.connected) return;
+  cam.retry = setTimeout(() => camConnect(k), 3000);  // 電源が入るまで3秒おきに再接続を試す
+}
+async function camConnect(k){
+  const cam = CAM[k];
+  if(!cam.device || cam.connecting || cam.connected) return;
+  cam.connecting = true; cam.msg = '接続中…'; updateCamStatus();
+  try{
+    const server = await withTimeout(cam.device.gatt.connect(), 12000);
+    const svcs = await server.getPrimaryServices(OSMO_SVC);
+    let write = null; const notify = [];
+    for(const s of svcs){
+      for(const ch of await s.getCharacteristics()){
+        if(ch.uuid.toLowerCase() === OSMO_WRITE) write = ch;
+        if(ch.properties.notify || ch.properties.indicate) notify.push(ch);
+      }
+    }
+    for(const ch of notify){ try{ await ch.startNotifications(); }catch(e){} await sleep(150); }
+    if(!write) throw new Error('書き込み先が見つかりません');
+    cam.writeCh = write; cam.connected = true; cam.msg = '';
+  }catch(e){
+    cam.connected = false; cam.writeCh = null; cam.msg = '';
+    try{ if(cam.device.gatt.connected) cam.device.gatt.disconnect(); }catch(_){}
+  }finally{
+    cam.connecting = false;
+    updateCamStatus(); updateChipStates();
+    if(!cam.connected) camScheduleRetry(k);
+  }
+}
+function camAttach(k, device){
+  const other = CAM[k === 'A' ? 'B' : 'A'];
+  if(other.device && other.device.id === device.id) throw new Error('もう一方の枠に登録済みのカメラです');
+  const cam = CAM[k];
+  if(cam.device !== device){
+    cam.device = device;
+    device.addEventListener('gattserverdisconnected', () => {
+      if(cam.device !== device) return;
+      cam.connected = false; cam.writeCh = null;
+      updateCamStatus(); updateChipStates(); camScheduleRetry(k);
+    });
+  }
+}
+// 登録（設定欄から）：一覧から選ぶ
+async function camRegister(k){
+  if(!navigator.bluetooth){ CAM[k].msg = 'このブラウザはBluetooth非対応です（Chrome推奨）'; updateCamStatus(); return; }
+  try{
+    const d = await navigator.bluetooth.requestDevice({acceptAllDevices:true, optionalServices:[OSMO_SVC]});
+    camAttach(k, d);
+    S.cams[k].devName = d.name || ''; S.cams[k].devId = d.id; save();
+    renderCams(); renderLinkRow(); camConnect(k);
+  }catch(e){ if(e.name !== 'NotFoundError'){ CAM[k].msg = e.message; updateCamStatus(); } }
+}
+// 起動後の初回接続（START下のA/Bをタップ）：登録した名前のカメラだけを候補にする
+async function camReconnectChooser(k){
+  if(!navigator.bluetooth) return;
+  const name = S.cams[k].devName;
+  try{
+    const d = await navigator.bluetooth.requestDevice(name
+      ? {filters:[{name}], optionalServices:[OSMO_SVC]}
+      : {acceptAllDevices:true, optionalServices:[OSMO_SVC]});
+    camAttach(k, d);
+    if(!S.cams[k].devName){ S.cams[k].devName = d.name || ''; }
+    S.cams[k].devId = d.id; save();
+    camConnect(k);
+  }catch(e){ if(e.name !== 'NotFoundError'){ CAM[k].msg = e.message; updateCamStatus(); } }
+}
+function camForget(k){
+  const cam = CAM[k];
+  clearTimeout(cam.retry); cam.retry = null;
+  if(cam.device){ const d = cam.device; cam.device = null; try{ d.gatt.disconnect(); }catch(e){} }
+  cam.connected = false; cam.writeCh = null; cam.msg = '';
+  S.cams[k].devName = ''; S.cams[k].devId = ''; save();
+  renderCams(); renderLinkRow();
+}
+// 前回許可したカメラを取り出せる環境（フラグ有効時）では、起動時に自動で接続
+async function camRestore(){
+  if(!navigator.bluetooth || !navigator.bluetooth.getDevices) return;
+  try{
+    const list = await navigator.bluetooth.getDevices();
+    CAM_KEYS.forEach(k => {
+      const d = list.find(x => x.id === S.cams[k].devId);
+      if(d && !CAM[k].device){ try{ camAttach(k, d); camConnect(k); }catch(e){} }
+    });
+  }catch(e){}
+}
+
+// --- チェック行（1〜5・A・B） ---
+const camRegistered = k => !!(S.cams[k].devName || S.cams[k].devId);
+function chipOnline(key){
+  if(key[0] === 'p') return phoneOnline[+key.slice(1)] === true;
+  return CAM[key.slice(1)].connected;
 }
 function renderLinkRow(){
-  $('linkChips').innerHTML = S.phones.map((p, i) => {
-    const off = !linkUrl(p);
-    return `<label class="lk" title="${esc(p.name || ('スマホ' + (i + 1)))}"><input type="checkbox" data-i="${i}"${off ? ' disabled' : ''}><span>${i + 1}</span></label>`;
-  }).join('');
+  const cells = S.phones.map((p, i) => hostOf(p)
+    ? `<label class="lk" data-k="p${i}" title="${esc(p.name || ('スマホ' + (i + 1)))}"><input type="checkbox" data-k="p${i}"><span>${i + 1}</span></label>`
+    : '<span class="lk-empty"></span>');
+  CAM_KEYS.forEach(k => cells.push(camRegistered(k)
+    ? `<label class="lk" data-k="c${k}" title="${esc(S.cams[k].name || ('カメラ' + k))}"><input type="checkbox" data-k="c${k}"><span>${k}</span></label>`
+    : '<span class="lk-empty"></span>'));
+  $('linkChips').innerHTML = cells.join('');
+  // A/B：この起動でまだ接続していなければ、タップでカメラを選ぶ（チェックは切り替えない）
+  document.querySelectorAll('.lk[data-k^="c"]').forEach(l => l.addEventListener('click', e => {
+    const k = l.dataset.k.slice(1);
+    if(!CAM[k].device){ e.preventDefault(); camReconnectChooser(k); }
+  }));
+  updateChipStates();
+}
+function updateChipStates(){
+  document.querySelectorAll('.lk[data-k]').forEach(l => l.classList.toggle('off', !chipOnline(l.dataset.k)));
+}
+function takeLinkTargets(){
+  const r = {phones:[], cams:[]};
+  if(!S.linkEnabled) return r;
+  document.querySelectorAll('.lk input').forEach(b => {
+    if(b.checked){ const k = b.dataset.k; if(k[0] === 'p') r.phones.push(+k.slice(1)); else r.cams.push(k.slice(1)); }
+    b.checked = false;
+  });
+  return r;
+}
+
+// --- 送信（Take your marks で開始、号令から◯秒で停止） ---
+let armedStops = [];   // 号令（スタート音）で秒読みを始める停止処理
+let pendingStops = []; // 秒読み中の停止処理
+function runStopsNow(){
+  pendingStops.forEach(s => { clearTimeout(s.timer); s.fn(); }); pendingStops = [];
+  armedStops.forEach(s => s.fn()); armedStops = [];
+}
+function armStopsAtBeep(){
+  armedStops.forEach(s => {
+    const item = {fn:s.fn, timer:null};
+    item.timer = setTimeout(() => { item.fn(); pendingStops = pendingStops.filter(x => x !== item); }, s.sec * 1000);
+    pendingStops.push(item);
+  });
+  armedStops = [];
+}
+function sendStarts(t, leadSec){
+  const parts = [];
+  const show = () => $('linkInfo').innerHTML = '連携 ' + parts.map(p =>
+    `<span class="${p.st === '✓' ? 'ok' : p.st === '✗' ? 'ng' : ''}">${p.label}${p.st}</span>`).join('　');
+  const track = (label, promise) => {
+    const p = {label, st:'…'}; parts.push(p);
+    promise.then(() => { p.st = '✓'; show(); }, () => { p.st = '✗'; show(); });
+  };
+  t.phones.forEach(i => {
+    const p = S.phones[i], mode = p.mode || 'once';
+    if(mode === 'sec'){
+      // マクロは受け取ってから sec 秒待って止める → 号令までの時間を足して送る
+      const sec = Math.max(1, Math.ceil(leadSec + (+p.sec || 20)));
+      track(String(i + 1), phoneGet(i, codeUrl(p, p.code, 'sec=' + sec)));
+    } else {
+      track(String(i + 1), phoneGet(i, linkUrl(p)));
+      if(mode === 'startstop' && (p.stopCode || '').trim())
+        armedStops.push({sec: +p.sec || 20, fn: () => phoneGet(i, codeUrl(p, p.stopCode)).catch(() => {})});
+    }
+  });
+  t.cams.forEach(k => {
+    track(k, camSend(k, true));
+    armedStops.push({sec: +S.cams[k].sec || 20, fn: () => camSend(k, false).catch(() => {})});
+  });
+  show();
+}
+
+// --- 設定欄 ---
+function updatePhoneStatus(){
+  document.querySelectorAll('.phone[data-i]').forEach(el => {
+    const i = +el.dataset.i, st = el.querySelector('.ph-st'), o = phoneOnline[i];
+    st.className = 'ph-st' + (o === true ? ' ok' : o === false ? ' ng' : '');
+    st.textContent = !hostOf(S.phones[i]) ? '' : o === true ? '接続中' : o === false ? '応答なし' : '確認中';
+  });
 }
 function renderPhones(){
   $('phones').innerHTML = S.phones.map((p, i) => `
     <div class="phone" data-i="${i}">
       <div class="ph-head"><span class="ph-no">${i + 1}</span>
-        <input type="text" data-f="name" placeholder="名称（例：プールサイド）" value="${esc(p.name)}"></div>
+        <input type="text" data-f="name" placeholder="名称（例：プールサイド）" value="${esc(p.name)}"><span class="ph-st"></span></div>
       <div class="ph-grid">
-        <div><span class="ph-cap">IPアドレス</span><input type="text" data-f="ip" inputmode="decimal" placeholder="192.168.0.10" value="${esc(p.ip)}"></div>
+        <div><span class="ph-cap">IPアドレス／ホスト名</span><input type="text" data-f="ip" inputmode="url" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="100.x.x.x または 名前" value="${esc(p.ip)}"></div>
         <div><span class="ph-cap">ポート</span><input type="number" data-f="port" inputmode="numeric" value="${esc(p.port)}"></div>
-        <div class="full"><span class="ph-cap">識別コード</span><input type="text" data-f="code" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="start" value="${esc(p.code)}"></div>
+        <div class="full"><span class="ph-cap">識別コード（開始）</span><input type="text" data-f="code" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="start" value="${esc(p.code)}"></div>
+        <div><span class="ph-cap">モード</span><select data-f="mode">${Object.entries(PH_MODES).map(([v, t]) => `<option value="${v}"${(p.mode || 'once') === v ? ' selected' : ''}>${t}</option>`).join('')}</select></div>
+        <div class="ph-sec"><span class="ph-cap">号令から（秒）</span><input type="number" data-f="sec" inputmode="numeric" value="${esc(p.sec)}"></div>
+        <div class="full ph-stop"><span class="ph-cap">識別コード（停止）</span><input type="text" data-f="stopCode" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="stop" value="${esc(p.stopCode)}"></div>
       </div>
       <div class="ph-foot"><button data-test>送信テスト</button><span class="ph-url"></span><span class="ph-res"></span></div>
     </div>`).join('');
-  document.querySelectorAll('.phone').forEach(el => {
+  document.querySelectorAll('.phone[data-i]').forEach(el => {
     const i = +el.dataset.i, urlEl = el.querySelector('.ph-url'), res = el.querySelector('.ph-res');
-    const showUrl = () => urlEl.textContent = linkUrl(S.phones[i]) || 'IP未設定';
-    showUrl();
-    el.querySelectorAll('input').forEach(inp => inp.addEventListener('input', () => {
-      const f = inp.dataset.f;
-      S.phones[i][f] = f === 'port' ? (+inp.value || 8080) : inp.value.trim();
-      showUrl(); renderLinkRow(); save();
+    const refresh = () => {
+      const p = S.phones[i], m = p.mode || 'once';
+      el.querySelector('.ph-sec').hidden = m === 'once';
+      el.querySelector('.ph-stop').hidden = m !== 'startstop';
+      urlEl.textContent = !hostOf(p) ? '未設定' : m === 'sec' ? codeUrl(p, p.code, 'sec=…') : linkUrl(p);
+    };
+    refresh();
+    el.querySelectorAll('input,select').forEach(inp => inp.addEventListener(inp.tagName === 'SELECT' ? 'change' : 'input', () => {
+      const f = inp.dataset.f, before = !!hostOf(S.phones[i]);
+      S.phones[i][f] = f === 'port' ? (+inp.value || 8080) : f === 'sec' ? (+inp.value || 20) : inp.value.trim();
+      refresh(); save();
+      if(f === 'ip'){ phoneOnline[i] = null; if(before !== !!hostOf(S.phones[i])) renderLinkRow(); updatePhoneStatus(); }
+      if(f === 'name') renderLinkRow();
     }));
     el.querySelector('[data-test]').onclick = () => {
+      const p = S.phones[i], m = p.mode || 'once';
       res.className = 'ph-res'; res.textContent = '送信中…';
-      sendLink(i).then(() => { res.className = 'ph-res ok'; res.textContent = '送信OK'; },
-                       e => { res.className = 'ph-res ng'; res.textContent = '失敗'; });
+      phoneGet(i, m === 'sec' ? codeUrl(p, p.code, 'sec=' + (+p.sec || 20)) : linkUrl(p))
+        .then(() => { res.className = 'ph-res ok'; res.textContent = '送信OK'; },
+              () => { res.className = 'ph-res ng'; res.textContent = '失敗'; });
     };
   });
+  updatePhoneStatus();
 }
-renderPhones(); renderLinkRow();
-// チェック行の表示／非表示（▽ボタンのみ）
-// 結果（1✓ 3✗）もこの行の中に出るので、▽で開いたときだけ見える
+function updateCamStatus(){
+  CAM_KEYS.forEach(k => {
+    const st = document.querySelector(`.phone[data-k="${k}"] .ph-st`); if(!st) return;
+    const cam = CAM[k];
+    st.className = 'ph-st' + (cam.connected ? ' ok' : camRegistered(k) ? ' ng' : '');
+    st.textContent = cam.msg || (cam.connected ? '接続中' : !camRegistered(k) ? '未登録' : cam.device ? '再接続待ち' : '未接続（Aをタップ）'.replace('A', k));
+  });
+}
+function renderCams(){
+  $('cams').innerHTML = CAM_KEYS.map(k => {
+    const c = S.cams[k];
+    return `
+    <div class="phone" data-k="${k}">
+      <div class="ph-head"><span class="ph-no">${k}</span>
+        <input type="text" data-f="name" placeholder="名称（例：Action 3）" value="${esc(c.name)}"><span class="ph-st"></span></div>
+      <div class="ph-grid">
+        <div><span class="ph-cap">登録したカメラ</span><div class="ph-dev">${esc(c.devName || '（未登録）')}</div></div>
+        <div><span class="ph-cap">号令から（秒）</span><input type="number" data-f="sec" inputmode="numeric" value="${esc(c.sec)}"></div>
+      </div>
+      <div class="ph-foot"><button data-reg>${camRegistered(k) ? '登録し直す' : 'カメラを登録'}</button>${camRegistered(k) ? '<button data-forget>解除</button>' : ''}<span class="ph-url"></span></div>
+      <div class="ph-foot"><button data-on>録画開始</button><button data-off>録画停止</button><span class="ph-res"></span></div>
+    </div>`;
+  }).join('');
+  document.querySelectorAll('.phone[data-k]').forEach(el => {
+    const k = el.dataset.k, res = el.querySelector('.ph-res');
+    el.querySelectorAll('input').forEach(inp => inp.addEventListener('input', () => {
+      const f = inp.dataset.f;
+      S.cams[k][f] = f === 'sec' ? (+inp.value || 20) : inp.value.trim(); save();
+      if(f === 'name') renderLinkRow();
+    }));
+    el.querySelector('[data-reg]').onclick = () => camRegister(k);
+    const fg = el.querySelector('[data-forget]'); if(fg) fg.onclick = () => camForget(k);
+    const test = on => { res.className = 'ph-res'; res.textContent = '送信中…';
+      camSend(k, on).then(() => { res.className = 'ph-res ok'; res.textContent = '送信OK'; },
+                        e => { res.className = 'ph-res ng'; res.textContent = e.message === '未接続' ? '未接続' : '失敗'; }); };
+    el.querySelector('[data-on]').onclick = () => test(true);
+    el.querySelector('[data-off]').onclick = () => test(false);
+  });
+  updateCamStatus();
+}
+$('pingCode').value = S.pingCode;
+$('pingCode').addEventListener('input', e => { S.pingCode = e.target.value.trim() || 'ping'; save(); });
+renderPhones(); renderCams(); renderLinkRow();
+
+// チェック行の表示／非表示（▽ボタンのみ）。結果（1✓ A✗）もこの行の中に出る
 const LINK_ROW_KEY = 'takeYourMarks.linkRow';
 let linkOpen = true; try{ linkOpen = localStorage.getItem(LINK_ROW_KEY) !== '0'; }catch(e){}
 function setLinkOpen(v){
@@ -777,10 +1061,13 @@ setLinkOpen(linkOpen);
 function applyLinkEnabled(){
   document.querySelector('.link').hidden = !S.linkEnabled;
   $('linkCfg').hidden = !S.linkEnabled;
+  startPing();
+  CAM_KEYS.forEach(k => S.linkEnabled ? camScheduleRetry(k) : (clearTimeout(CAM[k].retry), CAM[k].retry = null));
 }
 $('linkEnabled').checked = S.linkEnabled;
 $('linkEnabled').onchange = e => { S.linkEnabled = e.target.checked; applyLinkEnabled(); save(); };
 applyLinkEnabled();
+camRestore();
 $('linkToggle').onclick = () => setLinkOpen(!linkOpen);
 
 // カメラ欄のバッジ（閉じていても状態がわかる）
