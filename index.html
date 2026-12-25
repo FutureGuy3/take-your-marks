@@ -152,6 +152,7 @@ details.fold:not([open])>summary h2{color:#cfcfcf}
 .ph-st.ok{color:var(--or)} .ph-st.ng{color:#777}
 .ph-grid select{width:100%;max-width:none}
 .ph-grid [hidden]{display:none}
+.ph-codes{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 .ph-dev{font-size:14px;padding:8px 2px;color:#dcdcdc;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .sub-h{font-family:var(--disp);font-size:14px;font-weight:700;letter-spacing:.12em;color:var(--or);margin:22px 0 4px}
 code{font-size:11px;color:#ddd}
@@ -162,7 +163,7 @@ code{font-size:11px;color:#ddd}
 </style>
 </head>
 <body>
-<header><h1>Take Your <b>Marks</b></h1><div class="hdr-r"><span id="appVer">v1.5.1</span><small>Start System</small></div></header>
+<header><h1>Take Your <b>Marks</b></h1><div class="hdr-r"><span id="appVer">v1.6.0</span><small>Start System</small></div></header>
 
 
 <div class="card">
@@ -301,7 +302,8 @@ code{font-size:11px;color:#ddd}
   <div id="phones"></div>
   <h3 class="sub-h">カメラ（Bluetooth）</h3>
   <div class="hint">機種を選んでから「カメラを登録」で一覧から選びます。アプリを開くたびに、START下のA〜Dをタップするか、ここの「接続」を押して接続してください。その後は電源を切っても、入れ直せば自動で再接続します。Chromeで使ってください。<br>
-  Osmo 360・Action 4以降は、初回だけカメラの画面に接続の確認が出るので「許可」を押してください。</div>
+  Osmo 360・Action 4以降は、初回だけカメラの画面に接続の確認が出るので「許可」を押してください。<br>
+  Insta360（実験）は非公式の解析情報に基づく方式です。録画が始まらないときは通信ログを確認してください。</div>
   <div id="cams"></div>
   <details class="blelog"><summary>通信ログ</summary>
     <pre id="bleLog"></pre>
@@ -776,14 +778,19 @@ function startPing(){ clearInterval(pingTimer); pingTimer = null; if(S.linkEnabl
 const OSMO_SVC = '0000fff0-0000-1000-8000-00805f9b34fb';
 const OSMO_NOTIFY = '0000fff4-0000-1000-8000-00805f9b34fb';
 const OSMO_WRITE = '0000fff5-0000-1000-8000-00805f9b34fb';
-const CAM_TYPES = {legacy:'Osmo Action（初代・3）', rsdk:'Osmo 360・Action 4以降'};
+const CAM_TYPES = {legacy:'Osmo Action（初代・3）', rsdk:'Osmo 360・Action 4以降', insta:'Insta360（実験）'};
+// Insta360（非公式の解析情報に基づく。ONE X2/X3 などの BE80 サービス）
+const INSTA_SVC = '0000be80-0000-1000-8000-00805f9b34fb';
+const INSTA_WRITE = '0000be81-0000-1000-8000-00805f9b34fb';
+const INSTA_NOTIFY = '0000be82-0000-1000-8000-00805f9b34fb';
+const BLE_SERVICES = [OSMO_SVC, INSTA_SVC];
 const CAM = {};
 CAM_KEYS.forEach(k => {
   const saved = parseInt((() => { try{ return localStorage.getItem('takeYourMarks.seq' + k); }catch(e){ return ''; } })() || '', 10);
   CAM[k] = {device:null, writeCh:null, notifyCh:null, connected:false, connecting:false, retry:null, msg:'',
             seq: (saved >= 1 && saved <= 0xffff) ? saved : Math.floor(Math.random() * 0x7fff) + 1,
             rx: new Uint8Array(0), pend: new Map(), onCamReq: null, rseq: Math.floor(Math.random() * 0xffff), rejected:false,
-            lastRx: 0, lastProbe: 0, asleep: false};
+            lastRx: 0, lastProbe: 0, asleep: false, hb: null, iseq: 0x0200};
 });
 const hex = b => Array.from(b, x => x.toString(16).padStart(2, '0').toUpperCase()).join(' ');
 
@@ -913,11 +920,30 @@ async function rRecord(k, on){
   if(d[0] !== 0) throw new Error('カメラがエラーを返しました（' + d[0] + '）');
 }
 
+// Insta360：16バイトの命令 [長さ 00 00 00 | 04 00 00 | 命令 00 | 連番(2) | 00 00 80 00 00]
+function iFrame(k, cmd){
+  const cam = CAM[k], sn = cam.iseq; cam.iseq = cam.iseq >= 0xfff0 ? 0x0200 : cam.iseq + 1;
+  return new Uint8Array([0x10, 0, 0, 0, 0x04, 0, 0, cmd & 0xff, 0, (sn >>> 8) & 0xff, sn & 0xff, 0, 0, 0x80, 0, 0]);
+}
+async function iWrite(k, f, quiet){
+  const ch = CAM[k].writeCh;
+  if(!quiet) bleLog(k, 'TX ' + hex(f));
+  if(ch.properties.write && ch.writeValueWithResponse) await ch.writeValueWithResponse(f);
+  else if(ch.writeValueWithoutResponse) await ch.writeValueWithoutResponse(f);
+  else await ch.writeValue(f);
+}
+const hexCode = (v, d) => { const n = parseInt(String(v || '').replace(/^0x/i, ''), 16); return Number.isFinite(n) && n >= 0 && n <= 255 ? n : d; };
+function iStopHeartbeat(k){ clearInterval(CAM[k].hb); CAM[k].hb = null; }
+
 async function camSend(k, on){
   const cam = CAM[k];
   if(!cam.connected || !cam.writeCh) throw new Error('未接続');
   // スリープ判定は「状態通知が途絶えた」ことによる推定なので、送信は止めない（起きた直後に表示が追いつかなくても録画できるように）
   if(S.cams[k].type === 'rsdk') return rRecord(k, on);
+  if(S.cams[k].type === 'insta'){
+    const c = on ? hexCode(S.cams[k].iStart, 0x04) : hexCode(S.cams[k].iStop, 0x05);
+    return iWrite(k, iFrame(k, c));
+  }
   const ch = cam.writeCh, f = recordFrame(k, on);
   bleLog(k, 'TX ' + hex(f));
   if(ch.properties.writeWithoutResponse && ch.writeValueWithoutResponse) await ch.writeValueWithoutResponse(f);
@@ -938,6 +964,29 @@ async function camConnect(k){
   let delay = 3000;
   try{
     const server = await withTimeout(cam.device.gatt.connect(), 12000);
+    if(S.cams[k].type === 'insta'){
+      const svc = await server.getPrimaryService(INSTA_SVC);
+      const w = await svc.getCharacteristic(INSTA_WRITE), n = await svc.getCharacteristic(INSTA_NOTIFY);
+      cam.writeCh = w;
+      if(cam.notifyCh !== n){
+        n.addEventListener('characteristicvaluechanged', ev => {
+          const v = ev.target.value; cam.lastRx = Date.now();
+          bleLog(k, 'RX ' + hex(new Uint8Array(v.buffer, v.byteOffset, v.byteLength)));
+        });
+        cam.notifyCh = n;
+      }
+      await n.startNotifications(); await sleep(150);
+      await iWrite(k, new Uint8Array([0x01, 0, 0, 0, 0, 0, 0, 0]));       // ペアリング（接続の挨拶）
+      iStopHeartbeat(k);
+      cam.hb = setInterval(() => {                                       // 1.2秒ごとの生存通知（ないと切られる）
+        if(!cam.connected || !cam.writeCh) return;
+        const f = new Uint8Array([0x02, 0, 0, 0, 0, 0, 0, 0]), ch = cam.writeCh;
+        (ch.properties.writeWithoutResponse && ch.writeValueWithoutResponse ? ch.writeValueWithoutResponse(f) : ch.writeValue(f)).catch(() => {});
+      }, 1200);
+      bleLog(k, '接続完了');
+      cam.connected = true; cam.msg = '';
+      return;
+    }
     const svcs = await server.getPrimaryServices(OSMO_SVC);
     let write = null, notifyMain = null; const notify = [];
     for(const s of svcs){
@@ -968,7 +1017,7 @@ async function camConnect(k){
     }
     cam.connected = true; cam.msg = '';
   }catch(e){
-    cam.connected = false; cam.writeCh = null;
+    cam.connected = false; cam.writeCh = null; iStopHeartbeat(k);
     cam.msg = cam.rejected ? '拒否されました（登録し直してください）' : '';
     if(e.message !== 'timeout') bleLog(k, '接続失敗：' + e.message);
     try{ if(cam.device.gatt.connected) cam.device.gatt.disconnect(); }catch(_){}
@@ -987,7 +1036,7 @@ function camAttach(k, device){
     cam.device = device; cam.notifyCh = null;
     device.addEventListener('gattserverdisconnected', () => {
       if(cam.device !== device) return;
-      cam.connected = false; cam.writeCh = null; cam.asleep = false;
+      cam.connected = false; cam.writeCh = null; cam.asleep = false; iStopHeartbeat(k);
       bleLog(k, '切断');
       updateCamStatus(); updateChipStates(); camScheduleRetry(k);
     });
@@ -997,7 +1046,7 @@ function camAttach(k, device){
 async function camRegister(k){
   if(!navigator.bluetooth){ CAM[k].msg = 'このブラウザはBluetooth非対応です（Chrome推奨）'; updateCamStatus(); return; }
   try{
-    const d = await navigator.bluetooth.requestDevice({acceptAllDevices:true, optionalServices:[OSMO_SVC]});
+    const d = await navigator.bluetooth.requestDevice({acceptAllDevices:true, optionalServices:BLE_SERVICES});
     camDetach(k);
     camAttach(k, d);
     S.cams[k].devName = d.name || ''; S.cams[k].devId = d.id; save();
@@ -1011,8 +1060,8 @@ async function camReconnectChooser(k){
   const name = S.cams[k].devName;
   try{
     const d = await navigator.bluetooth.requestDevice(name
-      ? {filters:[{name}], optionalServices:[OSMO_SVC]}
-      : {acceptAllDevices:true, optionalServices:[OSMO_SVC]});
+      ? {filters:[{name}], optionalServices:BLE_SERVICES}
+      : {acceptAllDevices:true, optionalServices:BLE_SERVICES});
     camAttach(k, d);
     if(!S.cams[k].devName){ S.cams[k].devName = d.name || ''; }
     S.cams[k].devId = d.id; save();
@@ -1023,7 +1072,7 @@ function camDetach(k){
   const cam = CAM[k];
   clearTimeout(cam.retry); cam.retry = null;
   if(cam.device){ const d = cam.device; cam.device = null; try{ d.gatt.disconnect(); }catch(e){} }
-  cam.connected = false; cam.writeCh = null; cam.notifyCh = null; cam.msg = ''; cam.rejected = false;
+  cam.connected = false; cam.writeCh = null; cam.notifyCh = null; cam.msg = ''; cam.rejected = false; iStopHeartbeat(k);
 }
 function camForget(k){
   camDetach(k);
@@ -1210,6 +1259,8 @@ function renderCams(){
         <div class="full"><span class="ph-cap">機種</span><select data-f="type">${Object.entries(CAM_TYPES).map(([v, t]) => `<option value="${v}"${c.type === v ? ' selected' : ''}>${t}</option>`).join('')}</select></div>
         <div><span class="ph-cap">登録したカメラ</span><div class="ph-dev">${esc(c.devName || '（未登録）')}</div></div>
         <div><span class="ph-cap">号令から（秒）</span><input type="number" data-f="sec" inputmode="numeric" value="${esc(c.sec)}"></div>
+        <div class="full ph-insta"${c.type === 'insta' ? '' : ' hidden'}><span class="ph-cap">命令コード（16進）開始／停止 ※通常は 04／05</span>
+          <div class="ph-codes"><input type="text" data-f="iStart" autocapitalize="off" spellcheck="false" placeholder="04" value="${esc(c.iStart || '')}"><input type="text" data-f="iStop" autocapitalize="off" spellcheck="false" placeholder="05" value="${esc(c.iStop || '')}"></div></div>
       </div>
       <div class="ph-foot"><button data-conn class="conn" hidden>接続</button><button data-reg>${camRegistered(k) ? '登録し直す' : 'カメラを登録'}</button>${camRegistered(k) ? '<button data-forget>解除</button>' : ''}<span class="ph-url"></span></div>
       <div class="ph-foot"><button data-on>録画開始</button><button data-off>録画停止</button><span class="ph-res"></span></div>
@@ -1225,7 +1276,8 @@ function renderCams(){
     el.querySelector('[data-f="type"]').addEventListener('change', e => {
       S.cams[k].type = e.target.value; save();
       const cam = CAM[k];  // 機種を変えたら接続し直す
-      if(cam.device){ cam.rejected = false; cam.connected = false; cam.writeCh = null; try{ cam.device.gatt.disconnect(); }catch(_){} camScheduleRetry(k, 500); }
+      if(cam.device){ cam.rejected = false; cam.connected = false; cam.writeCh = null; cam.notifyCh = null; iStopHeartbeat(k); try{ cam.device.gatt.disconnect(); }catch(_){} camScheduleRetry(k, 500); }
+      el.querySelector('.ph-insta').hidden = S.cams[k].type !== 'insta';
       updateCamStatus(); updateChipStates();
     });
     el.querySelector('[data-reg]').onclick = () => camRegister(k);
