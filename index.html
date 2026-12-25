@@ -146,6 +146,8 @@ details.fold:not([open])>summary h2{color:#cfcfcf}
 .ph-url{flex:1;min-width:0;font-size:11px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ph-res{font-size:12px;font-weight:700}
 .ph-res.ok{color:var(--or)} .ph-res.ng{color:var(--danger)}
+.ph-foot button.conn{background:var(--or);border-color:transparent;color:#111}
+.ph-foot button[hidden]{display:none}
 .ph-st{flex:none;font-size:11px;font-weight:700;color:var(--muted)}
 .ph-st.ok{color:var(--or)} .ph-st.ng{color:#777}
 .ph-grid select{width:100%;max-width:none}
@@ -156,7 +158,7 @@ code{font-size:11px;color:#ddd}
 </style>
 </head>
 <body>
-<header><h1>Take Your <b>Marks</b></h1><div class="hdr-r"><span id="appVer">v1.4.0</span><small>Start System</small></div></header>
+<header><h1>Take Your <b>Marks</b></h1><div class="hdr-r"><span id="appVer">v1.4.1</span><small>Start System</small></div></header>
 
 
 <div class="card">
@@ -294,7 +296,7 @@ code{font-size:11px;color:#ddd}
   <div class="hint">5秒ごとにこのコードへ送り、返事があれば「接続中」とします。MacroDroidに何もしないマクロを作り、「Send Response」をオンにしてください。</div>
   <div id="phones"></div>
   <h3 class="sub-h">OSMO Action（Bluetooth）</h3>
-  <div class="hint">「カメラを登録」で一覧から選びます。アプリを開くたびに、START下のA・Bを一度タップして接続してください。その後は電源を切っても、入れ直せば自動で再接続します。Chromeで使ってください。</div>
+  <div class="hint">「カメラを登録」で一覧から選びます。アプリを開くたびに、START下のA・Bをタップするか、ここの「接続」を押して接続してください。その後は電源を切っても、入れ直せば自動で再接続します。Chromeで使ってください。</div>
   <div id="cams"></div>
   </div>
   </div>
@@ -1010,7 +1012,10 @@ function updateCamStatus(){
     const st = document.querySelector(`.phone[data-k="${k}"] .ph-st`); if(!st) return;
     const cam = CAM[k];
     st.className = 'ph-st' + (cam.connected ? ' ok' : camRegistered(k) ? ' ng' : '');
-    st.textContent = cam.msg || (cam.connected ? '接続中' : !camRegistered(k) ? '未登録' : cam.device ? '再接続待ち' : '未接続（Aをタップ）'.replace('A', k));
+    st.textContent = cam.msg || (cam.connected ? '接続中' : !camRegistered(k) ? '未登録' : cam.device ? '再接続待ち' : '未接続');
+    // 起動後まだ一度も接続していない（＝選び直しが必要な）ときだけ「接続」ボタンを出す
+    const cb = document.querySelector(`.phone[data-k="${k}"] [data-conn]`);
+    if(cb) cb.hidden = !(camRegistered(k) && !cam.device);
   });
 }
 function renderCams(){
@@ -1024,7 +1029,7 @@ function renderCams(){
         <div><span class="ph-cap">登録したカメラ</span><div class="ph-dev">${esc(c.devName || '（未登録）')}</div></div>
         <div><span class="ph-cap">号令から（秒）</span><input type="number" data-f="sec" inputmode="numeric" value="${esc(c.sec)}"></div>
       </div>
-      <div class="ph-foot"><button data-reg>${camRegistered(k) ? '登録し直す' : 'カメラを登録'}</button>${camRegistered(k) ? '<button data-forget>解除</button>' : ''}<span class="ph-url"></span></div>
+      <div class="ph-foot"><button data-conn class="conn" hidden>接続</button><button data-reg>${camRegistered(k) ? '登録し直す' : 'カメラを登録'}</button>${camRegistered(k) ? '<button data-forget>解除</button>' : ''}<span class="ph-url"></span></div>
       <div class="ph-foot"><button data-on>録画開始</button><button data-off>録画停止</button><span class="ph-res"></span></div>
     </div>`;
   }).join('');
@@ -1036,6 +1041,7 @@ function renderCams(){
       if(f === 'name') renderLinkRow();
     }));
     el.querySelector('[data-reg]').onclick = () => camRegister(k);
+    el.querySelector('[data-conn]').onclick = () => camReconnectChooser(k);
     const fg = el.querySelector('[data-forget]'); if(fg) fg.onclick = () => camForget(k);
     const test = on => { res.className = 'ph-res'; res.textContent = '送信中…';
       camSend(k, on).then(() => { res.className = 'ph-res ok'; res.textContent = '送信OK'; },

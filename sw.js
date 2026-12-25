@@ -1,6 +1,6 @@
 // Take Your Marks — Service Worker
 // 更新したら VERSION を上げる（古いキャッシュが消えて新しい版に切り替わる）
-const VERSION = 'tym-1.4.0'; // index.html の appVer と同じ番号にそろえる
+const VERSION = 'tym-1.4.1'; // index.html の appVer と同じ番号にそろえる
 const SHELL = [
   './',
   './index.html',
