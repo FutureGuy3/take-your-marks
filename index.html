@@ -119,7 +119,7 @@ details.fold:not([open])>summary h2{color:#cfcfcf}
 .chev::after{content:"";position:absolute;left:50%;top:50%;width:9px;height:9px;border-right:2px solid var(--or);border-bottom:2px solid var(--or);
   transform:translate(-50%,-75%) rotate(45deg);transition:transform .2s}
 .chev[aria-expanded=true]::after{transform:translate(-50%,-25%) rotate(-135deg)}
-.linkrow{display:grid;grid-template-columns:repeat(7,1fr);gap:6px;margin-top:4px}
+.linkrow{display:grid;grid-template-columns:repeat(5,1fr);gap:8px;margin-top:8px}
 .lk-empty{display:block;height:44px}
 #linkRow[hidden]{display:none}
 .lk{position:relative;margin:0;display:block}
@@ -155,10 +155,14 @@ details.fold:not([open])>summary h2{color:#cfcfcf}
 .ph-dev{font-size:14px;padding:8px 2px;color:#dcdcdc;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .sub-h{font-family:var(--disp);font-size:14px;font-weight:700;letter-spacing:.12em;color:var(--or);margin:22px 0 4px}
 code{font-size:11px;color:#ddd}
+.blelog{margin-top:18px}
+.blelog summary{cursor:pointer;font-size:13px;color:var(--muted)}
+#bleLog{background:#000;border:1px solid var(--line);border-radius:10px;padding:8px;height:180px;overflow:auto;
+  font-size:10px;line-height:1.45;color:#bdbdbd;white-space:pre-wrap;word-break:break-all;margin:8px 0}
 </style>
 </head>
 <body>
-<header><h1>Take Your <b>Marks</b></h1><div class="hdr-r"><span id="appVer">v1.4.1</span><small>Start System</small></div></header>
+<header><h1>Take Your <b>Marks</b></h1><div class="hdr-r"><span id="appVer">v1.5.0</span><small>Start System</small></div></header>
 
 
 <div class="card">
@@ -171,7 +175,7 @@ code{font-size:11px;color:#ddd}
   <div class="link">
     <button id="linkToggle" class="chev" aria-label="スマホ連携の表示切替" aria-expanded="true"></button>
     <div id="linkRow">
-      <div id="linkChips" class="linkrow"></div>
+      <div id="linkChips"></div>
       <div id="linkInfo"></div>
     </div>
   </div>
@@ -295,9 +299,14 @@ code{font-size:11px;color:#ddd}
   <label>接続確認用の識別コード <input type="text" id="pingCode" autocapitalize="off" autocorrect="off" spellcheck="false" style="width:120px"></label>
   <div class="hint">5秒ごとにこのコードへ送り、返事があれば「接続中」とします。MacroDroidに何もしないマクロを作り、「Send Response」をオンにしてください。</div>
   <div id="phones"></div>
-  <h3 class="sub-h">OSMO Action（Bluetooth）</h3>
-  <div class="hint">「カメラを登録」で一覧から選びます。アプリを開くたびに、START下のA・Bをタップするか、ここの「接続」を押して接続してください。その後は電源を切っても、入れ直せば自動で再接続します。Chromeで使ってください。</div>
+  <h3 class="sub-h">カメラ（Bluetooth）</h3>
+  <div class="hint">機種を選んでから「カメラを登録」で一覧から選びます。アプリを開くたびに、START下のA〜Dをタップするか、ここの「接続」を押して接続してください。その後は電源を切っても、入れ直せば自動で再接続します。Chromeで使ってください。<br>
+  Osmo 360・Action 4以降は、初回だけカメラの画面に接続の確認が出るので「許可」を押してください。</div>
   <div id="cams"></div>
+  <details class="blelog"><summary>通信ログ</summary>
+    <pre id="bleLog"></pre>
+    <div class="row"><button id="bleLogCopy">ログをコピー</button><button id="bleLogClear">消去</button></div>
+  </details>
   </div>
   </div>
 </details>
@@ -317,7 +326,7 @@ S.phones = Array.from({length:5}, (_, i) => Object.assign({name:'', ip:'', port:
 if(!S.pingCode) S.pingCode = 'ping';
 // OSMO（BLE）2台
 S.cams = Object.assign({}, S.cams || {});
-['A','B'].forEach(k => S.cams[k] = Object.assign({name:'', devName:'', devId:'', sec:20}, S.cams[k] || {}));
+['A','B','C','D'].forEach(k => S.cams[k] = Object.assign({name:'', devName:'', devId:'', sec:20, type:'legacy'}, S.cams[k] || {}));
 if(!S.beepType) S.beepType = 'bright';
 S.beepFreq = Object.assign({}, BEEP_DEFAULT, S.beepFreq || {});
 
@@ -722,9 +731,9 @@ $('recBtn').onclick = () => { if(mediaRec && mediaRec.state === 'recording') sto
 $('recDel').onclick = () => { recData = null; try{ localStorage.removeItem(REC_KEY); }catch(e){} showRec(); };
 loadRec();
 
-// ===== 外部連携（スマホ1〜5 ＋ OSMO A/B） =====
+// ===== 外部連携（スマホ1〜5 ＋ カメラA〜D） =====
 const esc = t => String(t).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-const CAM_KEYS = ['A','B'];
+const CAM_KEYS = ['A','B','C','D'];
 const PH_MODES = {once:'単発', sec:'単発＋秒数', startstop:'開始＋停止'};
 
 // --- HTTP（MacroDroid） ---
@@ -762,15 +771,31 @@ async function pingAll(){
 }
 function startPing(){ clearInterval(pingTimer); pingTimer = null; if(S.linkEnabled){ pingAll(); pingTimer = setInterval(pingAll, 5000); } }
 
-// --- OSMO（Web Bluetooth） ---
+// --- カメラ（Web Bluetooth）：A〜D ---
+// 機種：legacy＝初代Osmo Action・Action 3（0x55形式）／rsdk＝Osmo 360・Action 4以降（DJI R SDK、0xAA形式）
 const OSMO_SVC = '0000fff0-0000-1000-8000-00805f9b34fb';
+const OSMO_NOTIFY = '0000fff4-0000-1000-8000-00805f9b34fb';
 const OSMO_WRITE = '0000fff5-0000-1000-8000-00805f9b34fb';
+const CAM_TYPES = {legacy:'Osmo Action（初代・3）', rsdk:'Osmo 360・Action 4以降'};
 const CAM = {};
 CAM_KEYS.forEach(k => {
   const saved = parseInt((() => { try{ return localStorage.getItem('takeYourMarks.seq' + k); }catch(e){ return ''; } })() || '', 10);
-  CAM[k] = {device:null, writeCh:null, connected:false, connecting:false, retry:null, msg:'',
-            seq: (saved >= 1 && saved <= 0xffff) ? saved : Math.floor(Math.random() * 0x7fff) + 1};
+  CAM[k] = {device:null, writeCh:null, notifyCh:null, connected:false, connecting:false, retry:null, msg:'',
+            seq: (saved >= 1 && saved <= 0xffff) ? saved : Math.floor(Math.random() * 0x7fff) + 1,
+            rx: new Uint8Array(0), pend: new Map(), onCamReq: null, rseq: Math.floor(Math.random() * 0xffff), rejected:false};
 });
+const hex = b => Array.from(b, x => x.toString(16).padStart(2, '0').toUpperCase()).join(' ');
+
+// 通信ログ（詳細設定の一番下。うまくいかないときの原因調査用）
+const bleLogLines = [];
+function bleLog(k, msg){
+  const d = new Date(), t = d.toTimeString().slice(0, 8) + '.' + String(d.getMilliseconds()).padStart(3, '0');
+  bleLogLines.push(`[${t}] ${k}: ${msg}`); if(bleLogLines.length > 300) bleLogLines.shift();
+  const box = $('bleLog'); if(box && !box.closest('details').open) return;
+  if(box){ box.textContent = bleLogLines.join('\n'); box.scrollTop = box.scrollHeight; }
+}
+
+// 旧形式（初代・Action 3）
 function crc8(b, n, init = 0x77){ let c = init; for(let i = 0; i < n; i++){ c ^= b[i]; for(let j = 0; j < 8; j++) c = (c & 1) ? ((c >>> 1) ^ 0x8c) : (c >>> 1); } return c & 0xff; }
 function crc16(b, n, init = 0x3692){ let c = init; for(let i = 0; i < n; i++){ c ^= b[i]; for(let j = 0; j < 8; j++) c = (c & 1) ? ((c >>> 1) ^ 0x8408) : (c >>> 1); } return c & 0xffff; }
 function recordFrame(k, on){
@@ -784,56 +809,181 @@ function recordFrame(k, on){
   const c = crc16(f, 12); f[12] = c & 0xff; f[13] = c >>> 8;
   return f;
 }
-async function camSend(k, on){
+
+// DJI R SDK（Osmo 360・Action 4以降）：0xAA形式。CRC16/CRC32 は初期値 0x3AA3 の反転型
+function rCrc16(b, n){ let c = 0x3aa3; for(let i = 0; i < n; i++){ c ^= b[i]; for(let j = 0; j < 8; j++) c = (c & 1) ? ((c >>> 1) ^ 0xA001) : (c >>> 1); } return c & 0xffff; }
+function rCrc32(b, n){ let c = 0x3aa3; for(let i = 0; i < n; i++){ c ^= b[i]; for(let j = 0; j < 8; j++) c = (c & 1) ? ((c >>> 1) ^ 0xEDB88320) : (c >>> 1); } return c >>> 0; }
+function rFrame(cmdType, seq, cmdSet, cmdId, payload){
+  const n = 12 + 2 + payload.length + 4, f = new Uint8Array(n);
+  f[0] = 0xAA; f[1] = n & 0xff; f[2] = (n >>> 8) & 0x03; f[3] = cmdType; f[4] = 0;
+  f[8] = seq & 0xff; f[9] = (seq >>> 8) & 0xff;
+  const c16 = rCrc16(f, 10); f[10] = c16 & 0xff; f[11] = c16 >>> 8;
+  f[12] = cmdSet; f[13] = cmdId; f.set(payload, 14);
+  const c32 = rCrc32(f, n - 4); f[n - 4] = c32 & 0xff; f[n - 3] = (c32 >>> 8) & 0xff; f[n - 2] = (c32 >>> 16) & 0xff; f[n - 1] = c32 >>> 24;
+  return f;
+}
+const u32 = v => [v & 0xff, (v >>> 8) & 0xff, (v >>> 16) & 0xff, (v >>> 24) & 0xff];
+// このアプリ（リモコン役）のID。カメラはこれでペアリング済みかを覚えるので、一度決めたら固定
+function rIdentity(){
+  if(!S.rsdkId){
+    S.rsdkId = {dev: (Math.random() * 0xffffffff) >>> 0, mac: Array.from({length:6}, () => Math.floor(Math.random() * 256))};
+    S.rsdkId.mac[0] = (S.rsdkId.mac[0] & 0xfe) | 0x02; save();
+  }
+  return S.rsdkId;
+}
+async function rWrite(k, f){
   const ch = CAM[k].writeCh;
-  if(!CAM[k].connected || !ch) throw new Error('未接続');
-  const f = recordFrame(k, on);
+  bleLog(k, 'TX ' + hex(f));
+  // 長い送信（接続要求は51バイト）は応答付き書き込みで（分割送信はブラウザ／OSが行う）
+  if(ch.properties.write && ch.writeValueWithResponse) await ch.writeValueWithResponse(f);
+  else if(ch.writeValueWithoutResponse) await ch.writeValueWithoutResponse(f);
+  else await ch.writeValue(f);
+}
+// 受信：通知を貯めて 0xAA フレームを切り出す（0x55 で始まる別形式は読み捨て）
+function rOnNotify(k, bytes){
+  const cam = CAM[k];
+  const b = new Uint8Array(cam.rx.length + bytes.length); b.set(cam.rx); b.set(bytes, cam.rx.length);
+  let i = 0;
+  while(i < b.length){
+    if(b[i] !== 0xAA){ i++; continue; }
+    if(b.length - i < 12) break;
+    const n = (b[i + 1] | (b[i + 2] << 8)) & 0x3ff;
+    if(n < 18 || rCrc16(b.subarray(i, i + 10), 10) !== (b[i + 10] | (b[i + 11] << 8))){ i++; continue; }
+    if(b.length - i < n) break;
+    const f = b.slice(i, i + n); i += n;
+    bleLog(k, 'RX ' + hex(f));
+    rHandle(k, f);
+  }
+  cam.rx = b.slice(i);
+}
+function rHandle(k, f){
+  const cam = CAM[k], cmdType = f[3], seq = f[8] | (f[9] << 8), set = f[12], id = f[13], data = f.subarray(14, f.length - 4);
+  const isResp = !!(cmdType & 0x20);
+  if(isResp){
+    const p = cam.pend.get(seq);
+    if(p && p.set === set && p.id === id){ cam.pend.delete(seq); p.resolve(data); }
+    return;
+  }
+  // カメラからの接続要求（verify_mode=2 で許可／拒否の結果が来る）
+  if(set === 0x00 && id === 0x19 && cam.onCamReq) cam.onCamReq(seq, data);
+}
+function rRequest(k, cmdType, set, id, payload, timeoutMs){
+  const cam = CAM[k], seq = cam.rseq = (cam.rseq + 1) & 0xffff;
+  const f = rFrame(cmdType, seq, set, id, payload);
+  return new Promise((resolve, reject) => {
+    const t = setTimeout(() => { cam.pend.delete(seq); reject(new Error('応答なし')); }, timeoutMs);
+    cam.pend.set(seq, {set, id, resolve: d => { clearTimeout(t); resolve(d); }});
+    rWrite(k, f).catch(e => { clearTimeout(t); cam.pend.delete(seq); reject(e); });
+  });
+}
+// 接続手順：①接続要求 → ②カメラの応答 → ③カメラからの接続要求（許可/拒否）→ ④こちらの応答
+async function rHandshake(k){
+  const cam = CAM[k], id = rIdentity();
+  const camReq = new Promise((resolve, reject) => {
+    const t = setTimeout(() => { cam.onCamReq = null; reject(new Error('許可待ちタイムアウト')); }, 30000);
+    cam.onCamReq = (seq, data) => { clearTimeout(t); cam.onCamReq = null; resolve({seq, data}); };
+  });
+  const pl = new Uint8Array(33);
+  pl.set(u32(id.dev), 0); pl[4] = 6; pl.set(id.mac, 5);            // device_id, mac_addr_len, mac_addr[16]
+  pl[26] = 0;                                                       // verify_mode=0：記録があれば確認なし、なければカメラに確認が出る
+  const code = Math.floor(Math.random() * 10000); pl[27] = code & 0xff; pl[28] = code >>> 8;
+  const resp = await rRequest(k, 0x02, 0x00, 0x19, pl, 3000);
+  bleLog(k, `接続要求の応答 ret=${resp[4]}（確認コード ${String(code).padStart(4, '0')}）`);
+  cam.msg = 'カメラ画面で許可してください'; updateCamStatus();
+  const {seq, data} = await camReq;
+  const vMode = data[26], vData = data[27] | (data[28] << 8);
+  if(vMode !== 2 || vData !== 0){ cam.rejected = true; throw new Error('カメラが接続を拒否しました'); }
+  const ack = new Uint8Array(9); ack.set(u32(id.dev), 0); ack[4] = 0;   // ret_code=0, reserved（カメラ番号0）
+  await rWrite(k, rFrame(0x20, seq, 0x00, 0x19, ack));
+  bleLog(k, '接続完了');
+}
+async function rRecord(k, on){
+  // 録画制御（1D03）：record_ctrl 0=開始 1=停止。押すたびに切り替わる方式ではないので、ずれない
+  const pl = new Uint8Array(9); pl.set(u32(0x33FF0000), 0); pl[4] = on ? 0 : 1;
+  try{
+    const d = await rRequest(k, 0x01, 0x1D, 0x03, pl, 2500);
+    if(d[0] !== 0) throw new Error('カメラがエラーを返しました（' + d[0] + '）');
+  }catch(e){
+    if(e.message === '応答なし') bleLog(k, '録画' + (on ? '開始' : '停止') + '：応答なし（送信済み）');
+    else throw e;
+  }
+}
+
+async function camSend(k, on){
+  const cam = CAM[k];
+  if(!cam.connected || !cam.writeCh) throw new Error('未接続');
+  if(S.cams[k].type === 'rsdk') return rRecord(k, on);
+  const ch = cam.writeCh, f = recordFrame(k, on);
+  bleLog(k, 'TX ' + hex(f));
   if(ch.properties.writeWithoutResponse && ch.writeValueWithoutResponse) await ch.writeValueWithoutResponse(f);
   else if(ch.writeValueWithResponse) await ch.writeValueWithResponse(f);
   else await ch.writeValue(f);
 }
 const withTimeout = (p, ms) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), ms))]);
-function camScheduleRetry(k){
+function camScheduleRetry(k, delay = 3000){
   const cam = CAM[k];
   clearTimeout(cam.retry); cam.retry = null;
-  if(!S.linkEnabled || !cam.device || cam.connected) return;
-  cam.retry = setTimeout(() => camConnect(k), 3000);  // 電源が入るまで3秒おきに再接続を試す
+  if(!S.linkEnabled || !cam.device || cam.connected || cam.rejected) return;
+  cam.retry = setTimeout(() => camConnect(k), delay);  // 電源が入るまで繰り返し再接続を試す
 }
 async function camConnect(k){
   const cam = CAM[k];
   if(!cam.device || cam.connecting || cam.connected) return;
   cam.connecting = true; cam.msg = '接続中…'; updateCamStatus();
+  let delay = 3000;
   try{
     const server = await withTimeout(cam.device.gatt.connect(), 12000);
     const svcs = await server.getPrimaryServices(OSMO_SVC);
-    let write = null; const notify = [];
+    let write = null, notifyMain = null; const notify = [];
     for(const s of svcs){
       for(const ch of await s.getCharacteristics()){
-        if(ch.uuid.toLowerCase() === OSMO_WRITE) write = ch;
+        const u = ch.uuid.toLowerCase();
+        if(u === OSMO_WRITE) write = ch;
+        if(u === OSMO_NOTIFY) notifyMain = ch;
         if(ch.properties.notify || ch.properties.indicate) notify.push(ch);
       }
     }
-    for(const ch of notify){ try{ await ch.startNotifications(); }catch(e){} await sleep(150); }
     if(!write) throw new Error('書き込み先が見つかりません');
-    cam.writeCh = write; cam.connected = true; cam.msg = '';
+    cam.writeCh = write;
+    if(S.cams[k].type === 'rsdk'){
+      if(!notifyMain) throw new Error('通知の受け口が見つかりません');
+      cam.rx = new Uint8Array(0); cam.pend.clear();
+      if(cam.notifyCh !== notifyMain){
+        notifyMain.addEventListener('characteristicvaluechanged', ev => {
+          const v = ev.target.value; rOnNotify(k, new Uint8Array(v.buffer, v.byteOffset, v.byteLength));
+        });
+        cam.notifyCh = notifyMain;
+      }
+      await notifyMain.startNotifications();
+      await sleep(150);
+      delay = 10000;            // 許可待ちで失敗したときは間隔を空ける（確認画面を連発させない）
+      await rHandshake(k);
+    } else {
+      for(const ch of notify){ try{ await ch.startNotifications(); }catch(e){} await sleep(150); }
+    }
+    cam.connected = true; cam.msg = '';
   }catch(e){
-    cam.connected = false; cam.writeCh = null; cam.msg = '';
+    cam.connected = false; cam.writeCh = null;
+    cam.msg = cam.rejected ? '拒否されました（登録し直してください）' : '';
+    if(e.message !== 'timeout') bleLog(k, '接続失敗：' + e.message);
     try{ if(cam.device.gatt.connected) cam.device.gatt.disconnect(); }catch(_){}
   }finally{
     cam.connecting = false;
     updateCamStatus(); updateChipStates();
-    if(!cam.connected) camScheduleRetry(k);
+    if(!cam.connected) camScheduleRetry(k, delay);
   }
 }
 function camAttach(k, device){
-  const other = CAM[k === 'A' ? 'B' : 'A'];
-  if(other.device && other.device.id === device.id) throw new Error('もう一方の枠に登録済みのカメラです');
+  const dup = CAM_KEYS.find(x => x !== k && CAM[x].device && CAM[x].device.id === device.id);
+  if(dup) throw new Error(`${dup} に登録済みのカメラです`);
   const cam = CAM[k];
+  cam.rejected = false;
   if(cam.device !== device){
-    cam.device = device;
+    cam.device = device; cam.notifyCh = null;
     device.addEventListener('gattserverdisconnected', () => {
       if(cam.device !== device) return;
       cam.connected = false; cam.writeCh = null;
+      bleLog(k, '切断');
       updateCamStatus(); updateChipStates(); camScheduleRetry(k);
     });
   }
@@ -843,12 +993,14 @@ async function camRegister(k){
   if(!navigator.bluetooth){ CAM[k].msg = 'このブラウザはBluetooth非対応です（Chrome推奨）'; updateCamStatus(); return; }
   try{
     const d = await navigator.bluetooth.requestDevice({acceptAllDevices:true, optionalServices:[OSMO_SVC]});
+    camDetach(k);
     camAttach(k, d);
     S.cams[k].devName = d.name || ''; S.cams[k].devId = d.id; save();
+    bleLog(k, '登録：' + (d.name || '(名称なし)'));
     renderCams(); renderLinkRow(); camConnect(k);
   }catch(e){ if(e.name !== 'NotFoundError'){ CAM[k].msg = e.message; updateCamStatus(); } }
 }
-// 起動後の初回接続（START下のA/Bをタップ）：登録した名前のカメラだけを候補にする
+// 起動後の初回接続（START下の A〜D をタップ／設定の「接続」）：登録した名前のカメラだけを候補にする
 async function camReconnectChooser(k){
   if(!navigator.bluetooth) return;
   const name = S.cams[k].devName;
@@ -862,11 +1014,14 @@ async function camReconnectChooser(k){
     camConnect(k);
   }catch(e){ if(e.name !== 'NotFoundError'){ CAM[k].msg = e.message; updateCamStatus(); } }
 }
-function camForget(k){
+function camDetach(k){
   const cam = CAM[k];
   clearTimeout(cam.retry); cam.retry = null;
   if(cam.device){ const d = cam.device; cam.device = null; try{ d.gatt.disconnect(); }catch(e){} }
-  cam.connected = false; cam.writeCh = null; cam.msg = '';
+  cam.connected = false; cam.writeCh = null; cam.notifyCh = null; cam.msg = ''; cam.rejected = false;
+}
+function camForget(k){
+  camDetach(k);
   S.cams[k].devName = ''; S.cams[k].devId = ''; save();
   renderCams(); renderLinkRow();
 }
@@ -882,21 +1037,22 @@ async function camRestore(){
   }catch(e){}
 }
 
-// --- チェック行（1〜5・A・B） ---
+// --- チェック行（上段 1〜5 ／ 下段 A〜D） ---
 const camRegistered = k => !!(S.cams[k].devName || S.cams[k].devId);
 function chipOnline(key){
   if(key[0] === 'p') return phoneOnline[+key.slice(1)] === true;
   return CAM[key.slice(1)].connected;
 }
 function renderLinkRow(){
-  const cells = S.phones.map((p, i) => hostOf(p)
+  const top = S.phones.map((p, i) => hostOf(p)
     ? `<label class="lk" data-k="p${i}" title="${esc(p.name || ('スマホ' + (i + 1)))}"><input type="checkbox" data-k="p${i}"><span>${i + 1}</span></label>`
     : '<span class="lk-empty"></span>');
-  CAM_KEYS.forEach(k => cells.push(camRegistered(k)
+  const bottom = CAM_KEYS.map(k => camRegistered(k)
     ? `<label class="lk" data-k="c${k}" title="${esc(S.cams[k].name || ('カメラ' + k))}"><input type="checkbox" data-k="c${k}"><span>${k}</span></label>`
-    : '<span class="lk-empty"></span>'));
-  $('linkChips').innerHTML = cells.join('');
-  // A/B：この起動でまだ接続していなければ、タップでカメラを選ぶ（チェックは切り替えない）
+    : '<span class="lk-empty"></span>');
+  bottom.push('<span class="lk-empty"></span>');
+  $('linkChips').innerHTML = `<div class="linkrow">${top.join('')}</div><div class="linkrow">${bottom.join('')}</div>`;
+  // A〜D：この起動でまだ接続していなければ、タップでカメラを選ぶ（チェックは切り替えない）
   document.querySelectorAll('.lk[data-k^="c"]').forEach(l => l.addEventListener('click', e => {
     const k = l.dataset.k.slice(1);
     if(!CAM[k].device){ e.preventDefault(); camReconnectChooser(k); }
@@ -1024,8 +1180,9 @@ function renderCams(){
     return `
     <div class="phone" data-k="${k}">
       <div class="ph-head"><span class="ph-no">${k}</span>
-        <input type="text" data-f="name" placeholder="名称（例：Action 3）" value="${esc(c.name)}"><span class="ph-st"></span></div>
+        <input type="text" data-f="name" placeholder="名称（例：プールサイド360）" value="${esc(c.name)}"><span class="ph-st"></span></div>
       <div class="ph-grid">
+        <div class="full"><span class="ph-cap">機種</span><select data-f="type">${Object.entries(CAM_TYPES).map(([v, t]) => `<option value="${v}"${c.type === v ? ' selected' : ''}>${t}</option>`).join('')}</select></div>
         <div><span class="ph-cap">登録したカメラ</span><div class="ph-dev">${esc(c.devName || '（未登録）')}</div></div>
         <div><span class="ph-cap">号令から（秒）</span><input type="number" data-f="sec" inputmode="numeric" value="${esc(c.sec)}"></div>
       </div>
@@ -1040,6 +1197,12 @@ function renderCams(){
       S.cams[k][f] = f === 'sec' ? (+inp.value || 20) : inp.value.trim(); save();
       if(f === 'name') renderLinkRow();
     }));
+    el.querySelector('[data-f="type"]').addEventListener('change', e => {
+      S.cams[k].type = e.target.value; save();
+      const cam = CAM[k];  // 機種を変えたら接続し直す
+      if(cam.device){ cam.rejected = false; cam.connected = false; cam.writeCh = null; try{ cam.device.gatt.disconnect(); }catch(_){} camScheduleRetry(k, 500); }
+      updateCamStatus(); updateChipStates();
+    });
     el.querySelector('[data-reg]').onclick = () => camRegister(k);
     el.querySelector('[data-conn]').onclick = () => camReconnectChooser(k);
     const fg = el.querySelector('[data-forget]'); if(fg) fg.onclick = () => camForget(k);
@@ -1051,6 +1214,9 @@ function renderCams(){
   });
   updateCamStatus();
 }
+$('bleLogCopy').onclick = () => { try{ navigator.clipboard.writeText(bleLogLines.join('\n')); }catch(e){} };
+$('bleLogClear').onclick = () => { bleLogLines.length = 0; $('bleLog').textContent = ''; };
+document.querySelector('details.blelog').addEventListener('toggle', () => { $('bleLog').textContent = bleLogLines.join('\n'); });
 $('pingCode').value = S.pingCode;
 $('pingCode').addEventListener('input', e => { S.pingCode = e.target.value.trim() || 'ping'; save(); });
 renderPhones(); renderCams(); renderLinkRow();
