@@ -159,6 +159,7 @@ details.fold:not([open])>summary h2{color:#cfcfcf}
 .ph-grid select{width:100%;max-width:none}
 .ph-grid [hidden]{display:none}
 .ph-codes{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.ph-keepl{margin:4px 0 0;font-size:13px}
 .ph-dev{font-size:14px;padding:8px 2px;color:#dcdcdc;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .sub-h{font-family:var(--disp);font-size:14px;font-weight:700;letter-spacing:.12em;color:var(--or);margin:22px 0 4px}
 code{font-size:11px;color:#ddd}
@@ -169,7 +170,7 @@ code{font-size:11px;color:#ddd}
 </style>
 </head>
 <body>
-<header><h1>Take Your <b>Marks</b></h1><div class="hdr-r"><span id="appVer">v1.6.1</span><small>Start System</small></div></header>
+<header><h1>Take Your <b>Marks</b></h1><div class="hdr-r"><span id="appVer">v1.7.0</span><small>Start System</small></div></header>
 
 
 <div class="card">
@@ -309,6 +310,7 @@ code{font-size:11px;color:#ddd}
   <h3 class="sub-h">カメラ（Bluetooth）</h3>
   <div class="hint">機種を選んでから「カメラを登録」で一覧から選びます。アプリを開くたびに、START下のA〜Dをタップするか、ここの「接続」を押して接続してください。その後は電源を切っても、入れ直せば自動で再接続します。Chromeで使ってください。<br>
   Osmo 360・Action 4以降は、初回だけカメラの画面に接続の確認が出るので「許可」を押してください。<br>
+  眠気リセット：自動電源オフを切れない機種向けです。カメラの自動電源オフより短い間隔を指定すると、操作がない状態が続いたときに短く録画して止め、電源が落ちるのを防ぎます（例：自動電源オフ15分なら10分）。短い動画ファイルが増えます。<br>
   Insta360 は ONE X2 で動作確認済みです（非公式の解析情報に基づく方式のため、ほかの機種は未確認）。録画が始まらないときは通信ログを確認してください。</div>
   <div id="cams"></div>
   <details class="blelog"><summary>通信ログ</summary>
@@ -334,7 +336,7 @@ S.phones = Array.from({length:5}, (_, i) => Object.assign({name:'', ip:'', port:
 if(!S.pingCode) S.pingCode = 'ping';
 // OSMO（BLE）2台
 S.cams = Object.assign({}, S.cams || {});
-['A','B','C','D'].forEach(k => S.cams[k] = Object.assign({name:'', devName:'', devId:'', sec:20, type:'legacy'}, S.cams[k] || {}));
+['A','B','C','D'].forEach(k => S.cams[k] = Object.assign({name:'', devName:'', devId:'', sec:20, type:'legacy', keep:false, keepMin:10, keepSec:2}, S.cams[k] || {}));
 if(!S.beepType) S.beepType = 'bright';
 S.beepFreq = Object.assign({}, BEEP_DEFAULT, S.beepFreq || {});
 
@@ -796,7 +798,8 @@ CAM_KEYS.forEach(k => {
   CAM[k] = {device:null, writeCh:null, notifyCh:null, connected:false, connecting:false, retry:null, msg:'',
             seq: (saved >= 1 && saved <= 0xffff) ? saved : Math.floor(Math.random() * 0x7fff) + 1,
             rx: new Uint8Array(0), pend: new Map(), onCamReq: null, rseq: Math.floor(Math.random() * 0xffff), rejected:false,
-            lastRx: 0, lastProbe: 0, asleep: false, hb: null, iseq: 0x0200};
+            lastRx: 0, lastProbe: 0, asleep: false, hb: null, iseq: 0x0200,
+            lastAct: 0, recording: false, pulseT: null};
 });
 const hex = b => Array.from(b, x => x.toString(16).padStart(2, '0').toUpperCase()).join(' ');
 
@@ -944,6 +947,7 @@ function iStopHeartbeat(k){ clearInterval(CAM[k].hb); CAM[k].hb = null; }
 async function camSend(k, on){
   const cam = CAM[k];
   if(!cam.connected || !cam.writeCh) throw new Error('未接続');
+  cam.lastAct = Date.now(); cam.recording = on;   // 録画の開始・停止はカメラの自動電源オフのタイマーもリセットする
   // スリープ判定は「状態通知が途絶えた」ことによる推定なので、送信は止めない（起きた直後に表示が追いつかなくても録画できるように）
   if(S.cams[k].type === 'rsdk') return rRecord(k, on);
   if(S.cams[k].type === 'insta'){
@@ -990,7 +994,7 @@ async function camConnect(k){
         (ch.properties.writeWithoutResponse && ch.writeValueWithoutResponse ? ch.writeValueWithoutResponse(f) : ch.writeValue(f)).catch(() => {});
       }, 1200);
       bleLog(k, '接続完了');
-      cam.connected = true; cam.msg = '';
+      cam.connected = true; cam.msg = ''; cam.lastAct = Date.now(); cam.recording = false;
       return;
     }
     const svcs = await server.getPrimaryServices(OSMO_SVC);
@@ -1021,7 +1025,7 @@ async function camConnect(k){
     } else {
       for(const ch of notify){ try{ await ch.startNotifications(); }catch(e){} await sleep(150); }
     }
-    cam.connected = true; cam.msg = '';
+    cam.connected = true; cam.msg = ''; cam.lastAct = Date.now(); cam.recording = false;
   }catch(e){
     cam.connected = false; cam.writeCh = null; iStopHeartbeat(k);
     cam.msg = cam.rejected ? '拒否されました（登録し直してください）' : '';
@@ -1043,6 +1047,7 @@ function camAttach(k, device){
     device.addEventListener('gattserverdisconnected', () => {
       if(cam.device !== device) return;
       cam.connected = false; cam.writeCh = null; cam.asleep = false; iStopHeartbeat(k);
+      clearTimeout(cam.pulseT); cam.pulseT = null; cam.recording = false;
       bleLog(k, '切断');
       updateCamStatus(); updateChipStates(); camScheduleRetry(k);
     });
@@ -1085,6 +1090,22 @@ function camForget(k){
   S.cams[k].devName = ''; S.cams[k].devId = ''; save();
   renderCams(); renderLinkRow();
 }
+// 眠気リセット：カメラの自動電源オフを防ぐため、一定時間操作がなければ短く録画して止める
+// （録画中・スタートの進行中・スリープ中・未接続のときは何もしない）
+setInterval(() => {
+  if(!S.linkEnabled) return;
+  const now = Date.now();
+  CAM_KEYS.forEach(k => {
+    const c = S.cams[k], cam = CAM[k];
+    if(!c.keep || !cam.connected || cam.asleep || cam.recording || cam.pulseT || busy) return;
+    if(now - cam.lastAct < Math.max(1, +c.keepMin || 10) * 60000) return;
+    const sec = Math.min(10, Math.max(1, +c.keepSec || 2));
+    bleLog(k, `眠気リセット：${sec}秒録画`);
+    camSend(k, true).then(() => {
+      cam.pulseT = setTimeout(() => { cam.pulseT = null; camSend(k, false).catch(() => {}); }, sec * 1000);
+    }, e => bleLog(k, '眠気リセット失敗：' + e.message));
+  });
+}, 15000);
 // スリープ監視：Osmo 360 は電源ボタン長押しでスリープになり、Bluetoothは切れずに無言になる
 // 起きていれば状態通知が毎秒2回届く。3.5秒黙ったら問い合わせ（状態通知の依頼）を送り、
 // それにも返事がなければスリープとみなす。スリープ中も3秒おきに問い合わせ、返事が来たら復帰
@@ -1187,6 +1208,7 @@ function sendStarts(t, leadSec){
     }
   });
   t.cams.forEach(k => {
+    if(CAM[k].pulseT){ clearTimeout(CAM[k].pulseT); CAM[k].pulseT = null; bleLog(k, '眠気リセット中→本番の録画に引き継ぎ'); }
     track(k, camSend(k, true));
     armedStops.push({sec: +S.cams[k].sec || 20, fn: () => camSend(k, false).catch(() => {})});
   });
@@ -1284,6 +1306,9 @@ function renderCams(){
         <div class="full"><span class="ph-cap">機種</span><select data-f="type">${Object.entries(CAM_TYPES).map(([v, t]) => `<option value="${v}"${c.type === v ? ' selected' : ''}>${t}</option>`).join('')}</select></div>
         <div><span class="ph-cap">登録したカメラ</span><div class="ph-dev">${esc(c.devName || '（未登録）')}</div></div>
         <div><span class="ph-cap">号令から（秒）</span><input type="number" data-f="sec" inputmode="numeric" value="${esc(c.sec)}"></div>
+        <div class="full"><label class="ph-keepl">眠気リセット（自動電源オフ防止） <input type="checkbox" data-f="keep"${c.keep ? ' checked' : ''}></label></div>
+        <div class="ph-keepv"${c.keep ? '' : ' hidden'}><span class="ph-cap">間隔（分）</span><input type="number" data-f="keepMin" inputmode="numeric" value="${esc(c.keepMin)}"></div>
+        <div class="ph-keepv"${c.keep ? '' : ' hidden'}><span class="ph-cap">録画（秒）</span><input type="number" data-f="keepSec" inputmode="numeric" value="${esc(c.keepSec)}"></div>
         <div class="full ph-insta"${c.type === 'insta' ? '' : ' hidden'}><span class="ph-cap">命令コード（16進）開始／停止 ※通常は 04／05</span>
           <div class="ph-codes"><input type="text" data-f="iStart" autocapitalize="off" spellcheck="false" placeholder="04" value="${esc(c.iStart || '')}"><input type="text" data-f="iStop" autocapitalize="off" spellcheck="false" placeholder="05" value="${esc(c.iStop || '')}"></div></div>
       </div>
@@ -1294,9 +1319,14 @@ function renderCams(){
   applyCardFolds();
   document.querySelectorAll('.phone[data-k]').forEach(el => {
     const k = el.dataset.k, res = el.querySelector('.ph-res');
-    el.querySelectorAll('input').forEach(inp => inp.addEventListener('input', () => {
+    el.querySelectorAll('input').forEach(inp => inp.addEventListener(inp.type === 'checkbox' ? 'change' : 'input', () => {
       const f = inp.dataset.f;
-      S.cams[k][f] = f === 'sec' ? (+inp.value || 20) : inp.value.trim(); save();
+      if(inp.type === 'checkbox'){
+        S.cams[k][f] = inp.checked;
+        if(f === 'keep'){ el.querySelectorAll('.ph-keepv').forEach(x => x.hidden = !inp.checked); CAM[k].lastAct = Date.now(); }
+      }
+      else S.cams[k][f] = f === 'sec' ? (+inp.value || 20) : f === 'keepMin' ? (+inp.value || 10) : f === 'keepSec' ? (+inp.value || 2) : inp.value.trim();
+      save();
       if(f === 'name') renderLinkRow();
     }));
     el.querySelector('[data-f="type"]').addEventListener('change', e => {
