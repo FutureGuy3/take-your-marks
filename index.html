@@ -135,7 +135,13 @@ details.fold:not([open])>summary h2{color:#cfcfcf}
 /* スマホ連携：設定 */
 .phone{border:1px solid var(--line);border-radius:14px;padding:12px;margin-top:12px;background:#0f0f0f}
 .ph-head{display:flex;align-items:center;gap:10px}
-.ph-no{font-family:var(--disp);font-size:22px;font-weight:800;color:var(--or);width:18px;text-align:center}
+.ph-no{font-family:var(--disp);font-size:22px;font-weight:800;color:var(--or);min-width:30px;text-align:center;cursor:pointer;
+  user-select:none;position:relative;padding:4px 10px 4px 0}
+.ph-no::after{content:"";position:absolute;right:1px;top:50%;width:5px;height:5px;border-right:2px solid var(--or);border-bottom:2px solid var(--or);
+  transform:translateY(-70%) rotate(45deg);transition:transform .2s;opacity:.7}
+.phone.folded .ph-no::after{transform:translateY(-50%) rotate(-45deg)}
+.phone.folded > :not(.ph-head){display:none}
+.phone.folded{padding-top:8px;padding-bottom:8px}
 .ph-head input{flex:1;min-width:0}
 .ph-grid{display:grid;grid-template-columns:1fr 84px;gap:8px;margin-top:8px}
 .ph-grid input{width:100%;min-width:0}
@@ -163,7 +169,7 @@ code{font-size:11px;color:#ddd}
 </style>
 </head>
 <body>
-<header><h1>Take Your <b>Marks</b></h1><div class="hdr-r"><span id="appVer">v1.6.0</span><small>Start System</small></div></header>
+<header><h1>Take Your <b>Marks</b></h1><div class="hdr-r"><span id="appVer">v1.6.1</span><small>Start System</small></div></header>
 
 
 <div class="card">
@@ -303,7 +309,7 @@ code{font-size:11px;color:#ddd}
   <h3 class="sub-h">カメラ（Bluetooth）</h3>
   <div class="hint">機種を選んでから「カメラを登録」で一覧から選びます。アプリを開くたびに、START下のA〜Dをタップするか、ここの「接続」を押して接続してください。その後は電源を切っても、入れ直せば自動で再接続します。Chromeで使ってください。<br>
   Osmo 360・Action 4以降は、初回だけカメラの画面に接続の確認が出るので「許可」を押してください。<br>
-  Insta360（実験）は非公式の解析情報に基づく方式です。録画が始まらないときは通信ログを確認してください。</div>
+  Insta360 は ONE X2 で動作確認済みです（非公式の解析情報に基づく方式のため、ほかの機種は未確認）。録画が始まらないときは通信ログを確認してください。</div>
   <div id="cams"></div>
   <details class="blelog"><summary>通信ログ</summary>
     <pre id="bleLog"></pre>
@@ -778,7 +784,7 @@ function startPing(){ clearInterval(pingTimer); pingTimer = null; if(S.linkEnabl
 const OSMO_SVC = '0000fff0-0000-1000-8000-00805f9b34fb';
 const OSMO_NOTIFY = '0000fff4-0000-1000-8000-00805f9b34fb';
 const OSMO_WRITE = '0000fff5-0000-1000-8000-00805f9b34fb';
-const CAM_TYPES = {legacy:'Osmo Action（初代・3）', rsdk:'Osmo 360・Action 4以降', insta:'Insta360（実験）'};
+const CAM_TYPES = {legacy:'Osmo Action（初代・3）', rsdk:'Osmo 360・Action 4以降', insta:'Insta360（ONE X2 など）'};
 // Insta360（非公式の解析情報に基づく。ONE X2/X3 などの BE80 サービス）
 const INSTA_SVC = '0000be80-0000-1000-8000-00805f9b34fb';
 const INSTA_WRITE = '0000be81-0000-1000-8000-00805f9b34fb';
@@ -1195,6 +1201,24 @@ function updatePhoneStatus(){
     st.textContent = !hostOf(S.phones[i]) ? '' : o === true ? '接続中' : o === false ? '応答なし' : '確認中';
   });
 }
+// 機器ごとの開閉（オレンジの番号／英字をタップ）。閉じると名称と接続状態の1行だけになる
+const CARD_FOLD_KEY = 'takeYourMarks.cardFold';
+let cardFold = {}; try{ cardFold = JSON.parse(localStorage.getItem(CARD_FOLD_KEY) || '{}'); }catch(e){}
+const cardKey = el => el.dataset.i !== undefined ? 'p' + el.dataset.i : 'c' + el.dataset.k;
+function applyCardFolds(){
+  document.querySelectorAll('.phone[data-i], .phone[data-k]').forEach(el => {
+    el.classList.toggle('folded', !!cardFold[cardKey(el)]);
+    const no = el.querySelector('.ph-no');
+    if(no && !no.dataset.bound){
+      no.dataset.bound = '1';
+      no.addEventListener('click', () => {
+        const key = cardKey(el); cardFold[key] = !cardFold[key];
+        el.classList.toggle('folded', cardFold[key]);
+        try{ localStorage.setItem(CARD_FOLD_KEY, JSON.stringify(cardFold)); }catch(e){}
+      });
+    }
+  });
+}
 function renderPhones(){
   $('phones').innerHTML = S.phones.map((p, i) => `
     <div class="phone" data-i="${i}">
@@ -1210,6 +1234,7 @@ function renderPhones(){
       </div>
       <div class="ph-foot"><button data-test>送信テスト</button><span class="ph-url"></span><span class="ph-res"></span></div>
     </div>`).join('');
+  applyCardFolds();
   document.querySelectorAll('.phone[data-i]').forEach(el => {
     const i = +el.dataset.i, urlEl = el.querySelector('.ph-url'), res = el.querySelector('.ph-res');
     const refresh = () => {
@@ -1266,6 +1291,7 @@ function renderCams(){
       <div class="ph-foot"><button data-on>録画開始</button><button data-off>録画停止</button><span class="ph-res"></span></div>
     </div>`;
   }).join('');
+  applyCardFolds();
   document.querySelectorAll('.phone[data-k]').forEach(el => {
     const k = el.dataset.k, res = el.querySelector('.ph-res');
     el.querySelectorAll('input').forEach(inp => inp.addEventListener('input', () => {
