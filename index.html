@@ -162,7 +162,7 @@ code{font-size:11px;color:#ddd}
 </style>
 </head>
 <body>
-<header><h1>Take Your <b>Marks</b></h1><div class="hdr-r"><span id="appVer">v1.5.0</span><small>Start System</small></div></header>
+<header><h1>Take Your <b>Marks</b></h1><div class="hdr-r"><span id="appVer">v1.5.1</span><small>Start System</small></div></header>
 
 
 <div class="card">
@@ -782,7 +782,8 @@ CAM_KEYS.forEach(k => {
   const saved = parseInt((() => { try{ return localStorage.getItem('takeYourMarks.seq' + k); }catch(e){ return ''; } })() || '', 10);
   CAM[k] = {device:null, writeCh:null, notifyCh:null, connected:false, connecting:false, retry:null, msg:'',
             seq: (saved >= 1 && saved <= 0xffff) ? saved : Math.floor(Math.random() * 0x7fff) + 1,
-            rx: new Uint8Array(0), pend: new Map(), onCamReq: null, rseq: Math.floor(Math.random() * 0xffff), rejected:false};
+            rx: new Uint8Array(0), pend: new Map(), onCamReq: null, rseq: Math.floor(Math.random() * 0xffff), rejected:false,
+            lastRx: 0, lastProbe: 0, asleep: false};
 });
 const hex = b => Array.from(b, x => x.toString(16).padStart(2, '0').toUpperCase()).join(' ');
 
@@ -858,6 +859,8 @@ function rOnNotify(k, bytes){
 }
 function rHandle(k, f){
   const cam = CAM[k], cmdType = f[3], seq = f[8] | (f[9] << 8), set = f[12], id = f[13], data = f.subarray(14, f.length - 4);
+  cam.lastRx = Date.now();   // どんな返事でも、届けば起きている
+  if(cam.asleep){ cam.asleep = false; bleLog(k, 'スリープ解除'); updateCamStatus(); updateChipStates(); }
   const isResp = !!(cmdType & 0x20);
   if(isResp){
     const p = cam.pend.get(seq);
@@ -896,22 +899,24 @@ async function rHandshake(k){
   const ack = new Uint8Array(9); ack.set(u32(id.dev), 0); ack[4] = 0;   // ret_code=0, reserved（カメラ番号0）
   await rWrite(k, rFrame(0x20, seq, 0x00, 0x19, ack));
   bleLog(k, '接続完了');
+  // カメラ状態の定期送信（2Hz）を購読。スリープ中はカメラが何も送らなくなるので、それで判定する
+  cam.lastRx = Date.now(); cam.lastProbe = 0; cam.asleep = false;
+  await sleep(100);
+  await rWrite(k, rFrame(0x00, cam.rseq = (cam.rseq + 1) & 0xffff, 0x1D, 0x05, new Uint8Array([3, 20, 0, 0, 0, 0])));
 }
 async function rRecord(k, on){
   // 録画制御（1D03）：record_ctrl 0=開始 1=停止。押すたびに切り替わる方式ではないので、ずれない
   const pl = new Uint8Array(9); pl.set(u32(0x33FF0000), 0); pl[4] = on ? 0 : 1;
-  try{
-    const d = await rRequest(k, 0x01, 0x1D, 0x03, pl, 2500);
-    if(d[0] !== 0) throw new Error('カメラがエラーを返しました（' + d[0] + '）');
-  }catch(e){
-    if(e.message === '応答なし') bleLog(k, '録画' + (on ? '開始' : '停止') + '：応答なし（送信済み）');
-    else throw e;
-  }
+  // 起きていれば必ず返事がある。返事がなければスリープ中などで録画できていない → ✗
+  const d = await rRequest(k, 0x01, 0x1D, 0x03, pl, 2000).catch(e => {
+    bleLog(k, '録画' + (on ? '開始' : '停止') + '：' + e.message); throw e; });
+  if(d[0] !== 0) throw new Error('カメラがエラーを返しました（' + d[0] + '）');
 }
 
 async function camSend(k, on){
   const cam = CAM[k];
   if(!cam.connected || !cam.writeCh) throw new Error('未接続');
+  // スリープ判定は「状態通知が途絶えた」ことによる推定なので、送信は止めない（起きた直後に表示が追いつかなくても録画できるように）
   if(S.cams[k].type === 'rsdk') return rRecord(k, on);
   const ch = cam.writeCh, f = recordFrame(k, on);
   bleLog(k, 'TX ' + hex(f));
@@ -982,7 +987,7 @@ function camAttach(k, device){
     cam.device = device; cam.notifyCh = null;
     device.addEventListener('gattserverdisconnected', () => {
       if(cam.device !== device) return;
-      cam.connected = false; cam.writeCh = null;
+      cam.connected = false; cam.writeCh = null; cam.asleep = false;
       bleLog(k, '切断');
       updateCamStatus(); updateChipStates(); camScheduleRetry(k);
     });
@@ -1025,6 +1030,24 @@ function camForget(k){
   S.cams[k].devName = ''; S.cams[k].devId = ''; save();
   renderCams(); renderLinkRow();
 }
+// スリープ監視：Osmo 360 は電源ボタン長押しでスリープになり、Bluetoothは切れずに無言になる
+// 起きていれば状態通知が毎秒2回届く。3.5秒黙ったら問い合わせ（状態通知の依頼）を送り、
+// それにも返事がなければスリープとみなす。スリープ中も3秒おきに問い合わせ、返事が来たら復帰
+setInterval(() => {
+  CAM_KEYS.forEach(k => {
+    const cam = CAM[k];
+    if(S.cams[k].type !== 'rsdk' || !cam.connected || !cam.writeCh) return;
+    const now = Date.now(), silent = now - cam.lastRx;
+    if(silent > 3500 && now - cam.lastProbe > 3000){
+      cam.lastProbe = now;
+      rWrite(k, rFrame(0x00, cam.rseq = (cam.rseq + 1) & 0xffff, 0x1D, 0x05, new Uint8Array([3, 20, 0, 0, 0, 0]))).catch(() => {});
+    }
+    if(!cam.asleep && silent > 5500){
+      cam.asleep = true; bleLog(k, 'スリープ（応答なし）');
+      updateCamStatus(); updateChipStates();
+    }
+  });
+}, 1000);
 // 前回許可したカメラを取り出せる環境（フラグ有効時）では、起動時に自動で接続
 async function camRestore(){
   if(!navigator.bluetooth || !navigator.bluetooth.getDevices) return;
@@ -1041,7 +1064,8 @@ async function camRestore(){
 const camRegistered = k => !!(S.cams[k].devName || S.cams[k].devId);
 function chipOnline(key){
   if(key[0] === 'p') return phoneOnline[+key.slice(1)] === true;
-  return CAM[key.slice(1)].connected;
+  const cam = CAM[key.slice(1)];
+  return cam.connected && !cam.asleep;
 }
 function renderLinkRow(){
   const top = S.phones.map((p, i) => hostOf(p)
@@ -1167,8 +1191,9 @@ function updateCamStatus(){
   CAM_KEYS.forEach(k => {
     const st = document.querySelector(`.phone[data-k="${k}"] .ph-st`); if(!st) return;
     const cam = CAM[k];
-    st.className = 'ph-st' + (cam.connected ? ' ok' : camRegistered(k) ? ' ng' : '');
-    st.textContent = cam.msg || (cam.connected ? '接続中' : !camRegistered(k) ? '未登録' : cam.device ? '再接続待ち' : '未接続');
+    const on = cam.connected && !cam.asleep;
+    st.className = 'ph-st' + (on ? ' ok' : camRegistered(k) ? ' ng' : '');
+    st.textContent = cam.msg || (on ? '接続中' : cam.connected ? 'スリープ中' : !camRegistered(k) ? '未登録' : cam.device ? '再接続待ち' : '未接続');
     // 起動後まだ一度も接続していない（＝選び直しが必要な）ときだけ「接続」ボタンを出す
     const cb = document.querySelector(`.phone[data-k="${k}"] [data-conn]`);
     if(cb) cb.hidden = !(camRegistered(k) && !cam.device);
@@ -1208,7 +1233,7 @@ function renderCams(){
     const fg = el.querySelector('[data-forget]'); if(fg) fg.onclick = () => camForget(k);
     const test = on => { res.className = 'ph-res'; res.textContent = '送信中…';
       camSend(k, on).then(() => { res.className = 'ph-res ok'; res.textContent = '送信OK'; },
-                        e => { res.className = 'ph-res ng'; res.textContent = e.message === '未接続' ? '未接続' : '失敗'; }); };
+                        e => { res.className = 'ph-res ng'; res.textContent = ['未接続','応答なし'].includes(e.message) ? e.message : '失敗'; }); };
     el.querySelector('[data-on]').onclick = () => test(true);
     el.querySelector('[data-off]').onclick = () => test(false);
   });
